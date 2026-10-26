@@ -1,0 +1,38 @@
+{# Cartes d'une colonne du kanban : utilisé par dashboard.html et par la route /taches (filtres, « Afficher plus ») #}
+{% for t in taches %}
+    <div class="card mb-2 task-card shadow-sm"
+         data-id="{{ t.id }}"
+
+         /* IDs pour l'édition (Modale) */
+         data-p-id="{{ t.projet_id or '' }}"
+         data-i-id="{{ t.intervenant_id or '' }}">
+
+        <div class="card-body p-2">
+            <div class="d-flex justify-content-between align-items-start mb-1">
+                <span class="badge bg-info text-dark text-truncate" style="max-width: 150px;">
+                    {{ t.projet.name if t.projet else 'Hors Projet' }}
+                </span>
+
+                <button class="btn btn-sm btn-link text-secondary p-0"
+                        onclick="remplirModale(this)"
+                        type="button"
+                        data-bs-toggle="modal"
+                        data-bs-target="#modalEditTache"
+                        data-name="{{ t.name }}"
+                        data-description="{{ t.description }}"
+                        data-date="{{ t.end_date }}">
+                    <i class="fas fa-pen"></i>
+                </button>
+            </div>
+            <h6 class="card-title mb-1 text-dark">{{ t.name }}</h6>
+            {% if t.intervenant %}
+            <small class="text-muted"><i class="fas fa-user me-1"></i>{{ t.intervenant.prenom }}</small>
+            {% endif %}
+        </div>
+    </div>
+{% endfor %}
+{% if plus %}
+    <button type="button" class="btn btn-sm btn-outline-secondary w-100 btn-plus" data-offset="{{ offset + taches|length }}">
+        Afficher plus
+    </button>
+{% endif %}

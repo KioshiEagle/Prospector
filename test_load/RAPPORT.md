@@ -132,7 +132,7 @@ Toutes les commandes se lancent depuis la racine du projet.
 pip install -r requirements.txt -r test_load/requirements.txt
 
 # 1. Comptes de test (200) et, si on veut, plus de données
-python test_load/seed_users.py 200
+python test_load/seed_users.py 200 --admins 2
 python test_load/seed_volume.py ecole           # ou regional / national (voir HYPOTHESES.md)
 
 # 2. Temps de chaque page avec un seul utilisateur

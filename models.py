@@ -1,6 +1,8 @@
 from extensions import db
-from flask_login import UserMixin
+from flask import abort, redirect, request, url_for
+from flask_login import UserMixin, current_user
 from flask_migrate import Migrate
+from flask_admin import AdminIndexView
 from flask_admin.contrib.sqla import ModelView
 from datetime import datetime
 class Client(db.Model):
@@ -211,7 +213,27 @@ class Role(db.Model):
         return f'<Role {self.slug}>'
 
 
-class UserView(ModelView):
+class ReserveAuxAdmins:
+    """Réserve une vue Flask-Admin aux administrateurs connectés (Flask-Admin laisse tout ouvert par défaut)."""
+
+    def is_accessible(self):
+        return current_user.is_authenticated and current_user.role is not None and current_user.role.slug == 'admin'
+
+    def inaccessible_callback(self, name, **kwargs):
+        if not current_user.is_authenticated:
+            return redirect(url_for("auth.login", next=request.url))
+        abort(403)
+
+
+class AccueilAdmin(ReserveAuxAdmins, AdminIndexView):
+    pass
+
+
+class VueAdmin(ReserveAuxAdmins, ModelView):
+    pass
+
+
+class UserView(VueAdmin):
     column_exclude_list = ['password']
     form_excluded_columns = ['password']
 

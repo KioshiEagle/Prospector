@@ -1,2 +1,5 @@
 locust==2.46.6
 gunicorn
+py-spy
+snakeviz
+pyinstrument

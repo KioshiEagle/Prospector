@@ -57,22 +57,27 @@ Exemple pour le profil `national` :
 ## Comportement (`locustfile.py`)
 
 - **Temps de réflexion :** 5 à 15 s entre deux clics. Réglable avec `WAIT_MIN` et `WAIT_MAX` ; `NOWAIT=1` supprime la pause pour mesurer le débit maximal.
-- **Mélange des pages :** une journée type d'un membre du staff, sur un total de 20 tirages :
+- **Quatre profils d'utilisateurs**, qui couvrent toutes les routes accessibles (la liste des exclusions, avec leur raison, est en tête du `locustfile.py`) :
 
-  | Action | Poids |
+  | Profil | Nombre | Fréquence | Ce qu'il fait |
+  |---|---|---|---|
+  | Utilisateur | Tout le reste de `-u` | Toutes les 5 à 15 s | Consultation, filtres du kanban, création, modification et suppression de ses propres éléments |
+  | Responsable | 2 (`N_RESPONSABLES`) | Toutes les 1 à 5 min | Matching, exports CSV, imports CSV de 2 lignes |
+  | Admin | 1 (`N_ADMINS`) | Toutes les 30 s à 2 min | Référentiels (compétences…), listes des comptes et des rôles |
+  | Visiteur | 1 (`N_VISITEURS`) | Toutes les 1 à 5 min | Création de compte |
+
+- **Mélange des actions d'un utilisateur** (poids, sur un total d'environ 150 tirages) :
+
+  | Catégorie | Actions et poids |
   |---|---|
-  | Dashboard | 4 |
-  | Fiche intervenant | 4 |
-  | Fiche client | 2 |
-  | Fiche projet | 2 |
-  | Liste des intervenants | 2 |
-  | Liste des projets | 2 |
-  | Mise à jour d'une tâche | 2 |
-  | Liste des clients | 1 |
+  | Pages principales | Dashboard 20, fiche intervenant 20, fiches client 10 + 2, fiche projet 10, listes intervenants 10, projets 10, clients 5 |
+  | Kanban | Filtrer 8, afficher plus 4, déplacer une tâche 10, ajouter 3, modifier 2, supprimer 2 |
+  | Écritures rares | Interaction client 3. Ajouter, modifier ou supprimer un client, un projet ou un intervenant : 1 chacun |
+  | Divers | Profil 2, RGPD 1, déconnexion puis reconnexion 1 |
 
-- **Matching :** lancé uniquement par 2 « responsables » (`N_RESPONSABLES`), chacun toutes les 1 à 5 min. C'est une action rare et coûteuse, qui ne doit pas grossir avec le nombre d'utilisateurs. Pour stresser le matching seul, on peut augmenter `N_RESPONSABLES`.
-- **Connexion :** une seule par utilisateur virtuel, au démarrage.
-- **Identifiants :** les fiches et les tâches sont tirées parmi **tous** les identifiants de la base, pour éviter de concentrer la charge sur quelques lignes.
+- **Écritures sans dérive des données :** chaque utilisateur ne modifie et ne supprime que ce qu'il a créé lui-même. Les éléments créés portent un nom en `LT-…`. Seuls les éléments importés par CSV restent en base. Il faut donc repartir d'une base fraîche avant chaque série de mesures.
+- **Formulaires :** Locust ouvre la page du formulaire et renvoie ses champs, jeton CSRF compris, comme un navigateur (`formulaires.py`). Un formulaire refusé par l'application est compté comme un échec.
+- **Identifiants :** les fiches et les tâches sont tirées parmi **tous** les identifiants de la base, pour éviter de concentrer la charge sur quelques lignes. L'identifiant d'un élément qu'on vient de créer est lu directement dans la base SQLite, car l'application ne le renvoie pas.
 
 ## Limites connues de l'environnement de test
 

@@ -1,65 +1,122 @@
+import csv
+import io
 import os
-from flask import Flask, render_template, abort, redirect, url_for, flash, request, Blueprint, make_response, jsonify
-from jinja2 import TemplateNotFound
-from extensions import db, admin, google_blueprint
-from forms import *
-from wtforms import FieldList
-from flask_login import LoginManager, login_required, current_user
-from flask_migrate import Migrate
-from decorateurs import auth_role
-from flask_admin.contrib.sqla import ModelView
-from io import TextIOWrapper
+import unicodedata
 from datetime import datetime
-import io 
-import csv  
+from io import TextIOWrapper
+
+from flask import (
+    Flask,
+    abort,
+    flash,
+    g,
+    jsonify,
+    make_response,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
+from flask_login import LoginManager, current_user
+from flask_migrate import Migrate
+from jinja2 import TemplateNotFound
+from sqlalchemy import event, func
+from sqlalchemy.orm import selectinload
+
+from auth import auth
+from decorateurs import auth_role
+from extensions import admin, db, google_blueprint
+from forms import *
+from main import main as main_blueprint
 from models import *
-from auth import auth 
-from main import main as main_blueprint 
+
 app = Flask(__name__)
 
 app.register_blueprint(google_blueprint, url_prefix="/login")
 app.register_blueprint(auth, url_prefix="/")
 
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///database.db'
-app.config['SECRET_KEY'] = 'test'
-app.config['UPLOAD_FOLDER'] = 'static/uploads'
+app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///database.db"
+app.config["SECRET_KEY"] = "test"
+app.config["UPLOAD_FOLDER"] = "static/uploads"
+# Affiche chaque requête SQL dans la console : SQL_ECHO=1 python3 app.py
+app.config["SQLALCHEMY_ECHO"] = os.getenv("SQL_ECHO") == "1"
 
 
 os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+
+
+# Profilage d'une requête avec pyinstrument (mode debug uniquement) : ajouter ?profile à l'URL
+@app.before_request
+def demarrer_profilage():
+    if app.debug and "profile" in request.args:
+        from pyinstrument import Profiler
+
+        g.profiler = Profiler()
+        g.profiler.start()
+
+
+@app.after_request
+def afficher_profilage(response):
+    if "profiler" not in g:
+        return response
+    g.profiler.stop()
+    return make_response(g.profiler.output_html())
+
+
 db.init_app(app)
-admin.init_app(app)
+admin.init_app(app, index_view=AccueilAdmin())
 migrate = Migrate(app, db)
 
+
+def sans_accents(texte):
+    """Minuscules sans accents (« Équipe » → « equipe »), pour des recherches insensibles à la casse et aux accents."""
+    if texte is None:
+        return None
+    return "".join(
+        c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c)
+    ).lower()
+
+
+# SQLite ne sait pas ignorer les accents : on lui ajoute la fonction sans_accents() utilisable dans les requêtes
+with app.app_context():
+
+    @event.listens_for(db.engine, "connect")
+    def ajouter_fonctions_sqlite(connexion, _):
+        connexion.create_function("sans_accents", 1, sans_accents, deterministic=True)
+
+
 admin.add_view(UserView(User, db.session))
-admin.add_view(ModelView(Role,db.session))
-#Config FLask-Login
+admin.add_view(VueAdmin(Role, db.session))
+# Config FLask-Login
 login_manager = LoginManager()
 login_manager.login_view = "auth.login"
 login_manager.init_app(app)
 
-#Chargement Utilisateurs 
+# Chargement Utilisateurs
 
-@login_manager.user_loader 
+
+@login_manager.user_loader
 def load_user(user_id):
     return User.query.get(int(user_id))
-#Enregistrement blueprints
 
+
+# Enregistrement blueprints
 
 
 app.register_blueprint(main_blueprint)
 
 # Dictionnaire pour mapper les noms de modèles à leurs classes
 MODELES_DISPONIBLES = {
-    'competence': Competence, 
-    'portfolio': Portfolio,
-    'document': Document,
+    "competence": Competence,
+    "portfolio": Portfolio,
+    "document": Document,
 }
 
 with app.app_context():
     db.create_all()
     sql_filename = "init_bdd.sql"
     try:
-        with open(sql_filename, 'r', encoding='utf-8') as file:
+        with open(sql_filename, "r", encoding="utf-8") as file:
             sql_script = file.read()
         with app.app_context():
             connection = db.engine.raw_connection()
@@ -73,55 +130,121 @@ with app.app_context():
                 raise e
             finally:
                 connection.close()
-    except Exception as e:
-            pass
-    
+    except Exception:
+        pass
 
-@app.route('/')
+
+TACHES_PAR_COLONNE = 10
+
+
+def taches_filtrees(statut, client="", projet="", intervenant="", offset=0):
+    """Tâches d'une colonne du kanban, filtrées en SQL, par paquets de TACHES_PAR_COLONNE.
+
+    Renvoie (taches, plus) : plus vaut True s'il reste des tâches après ce paquet.
+    """
+    query = Tache.query.filter_by(status=statut).options(
+        # Charge projets, clients et intervenants des cartes en 3 requêtes au lieu d'une par carte
+        selectinload(Tache.projet).selectinload(Projet.client),
+        selectinload(Tache.intervenant),
+    )
+    # Recherche insensible à la casse et aux accents, comme l'ancien filtre JavaScript
+    if client:
+        nom_client = func.sans_accents(Client.company_name)
+        query = query.filter(
+            Tache.projet.has(
+                Projet.client.has(nom_client.contains(sans_accents(client)))
+            )
+        )
+    if projet:
+        query = query.filter(
+            Tache.projet.has(
+                func.sans_accents(Projet.name).contains(sans_accents(projet))
+            )
+        )
+    if intervenant:
+        nom_complet = func.sans_accents(Intervenant.prenom + " " + Intervenant.nom)
+        query = query.filter(
+            Tache.intervenant.has(nom_complet.contains(sans_accents(intervenant)))
+        )
+    # Une tâche de plus que nécessaire pour savoir s'il faut afficher le bouton « Afficher plus »
+    taches = (
+        # Échéance la plus proche en premier, tâches sans échéance à la fin
+        query.order_by(Tache.end_date.asc().nulls_last(), Tache.id.asc())
+        .offset(offset)
+        .limit(TACHES_PAR_COLONNE + 1)
+        .all()
+    )
+    return taches[:TACHES_PAR_COLONNE], len(taches) > TACHES_PAR_COLONNE
+
+
+@app.route("/")
 @auth_role("member")
 def home():
     if current_user.is_authenticated:
+        # Listes complètes uniquement pour les menus déroulants des modales
         projets = Projet.query.all()
         intervenants = Intervenant.query.all()
-        todos = Tache.query.filter_by(status='todo').all()
-        doings = Tache.query.filter_by(status='doing').all()
-        dones = Tache.query.filter_by(status='done').all()
-        clients = Client.query.all()
         stats = {
-            'clients' : Client.query.count(),
-            'projets' : len(projets),
-            'intervenants' : len(intervenants),
-            'taches_doing' : len(doings)
+            "clients": Client.query.count(),
+            "projets": len(projets),
+            "intervenants": len(intervenants),
+            "taches_doing": Tache.query.filter_by(status="doing").count(),
         }
-        return render_template("dashboard.html",stats=stats,projets=projets,intervenants=intervenants,todos=todos,doings=doings,dones=dones,clients=clients)
+        return render_template(
+            "dashboard.html",
+            stats=stats,
+            projets=projets,
+            intervenants=intervenants,
+            taches_par_statut={
+                statut: taches_filtrees(statut) for statut in ("todo", "doing", "done")
+            },
+        )
     return render_template("login.html")
 
-@app.route('/task/update', methods=['POST'])
+
+@app.route("/taches")
+@auth_role("member")
+def lister_taches():
+    """Fragment HTML d'une colonne du kanban, pour les filtres et le bouton « Afficher plus »."""
+    offset = request.args.get("offset", 0, type=int)
+    taches, plus = taches_filtrees(
+        request.args.get("statut", "todo"),
+        request.args.get("client", ""),
+        request.args.get("projet", ""),
+        request.args.get("intervenant", ""),
+        offset,
+    )
+    return render_template("_taches.html", taches=taches, plus=plus, offset=offset)
+
+
+@app.route("/task/update", methods=["POST"])
 @auth_role("member")
 def update_task():
     data = request.json
-    task_id = data.get('task_id')
-    new_status = data.get('status')
-    
+    task_id = data.get("task_id")
+    new_status = data.get("status")
+
     tache = Tache.query.get(task_id)
     if tache:
         tache.status = new_status
         db.session.commit()
         return jsonify("Succès")
     return jsonify("Erreur"), 400
-@app.route('/task/add', methods=['POST'])
+
+
+@app.route("/task/add", methods=["POST"])
 @auth_role("member")
 def add_task():
-    name = request.form.get('name')
-    description = request.form.get('description')
-    projet_id = request.form.get('projet_id')
-    intervenant_id = request.form.get('intervenant_id')
-    end_date_str = request.form.get('end_date')
-    #Pas le bon format de date par défaut
+    name = request.form.get("name")
+    description = request.form.get("description")
+    projet_id = request.form.get("projet_id")
+    intervenant_id = request.form.get("intervenant_id")
+    end_date_str = request.form.get("end_date")
+    # Pas le bon format de date par défaut
     end_date = None
     if end_date_str:
         try:
-            end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
+            end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
         except:
             pass
     if intervenant_id == "":
@@ -129,62 +252,60 @@ def add_task():
     nouvelle_tache = Tache(
         name=name,
         description=description,
-        status='todo',
+        status="todo",
         projet_id=projet_id,
         intervenant_id=intervenant_id,
-        end_date=end_date
+        end_date=end_date,
     )
     db.session.add(nouvelle_tache)
     db.session.commit()
-    return redirect(url_for('home'))
+    return redirect(url_for("home"))
 
-@app.route('/task/edit', methods=['POST'])
+
+@app.route("/task/edit", methods=["POST"])
 @auth_role("member")
 def edit_task():
-    task_id = request.form.get('task_id')
+    task_id = request.form.get("task_id")
     tache = Tache.query.get(task_id)
     if tache:
-        tache.name = request.form.get('name')
-        tache.description = request.form.get('description')
-        
-        intervenant_id = request.form.get('intervenant_id')
+        tache.name = request.form.get("name")
+        tache.description = request.form.get("description")
+
+        intervenant_id = request.form.get("intervenant_id")
         if intervenant_id == "":
             tache.intervenant_id = None
         else:
             tache.intervenant_id = intervenant_id
 
-        date_str = request.form.get('end_date')
+        date_str = request.form.get("end_date")
         if date_str:
             try:
-                tache.end_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+                tache.end_date = datetime.strptime(date_str, "%Y-%m-%d").date()
             except:
-                pass 
+                pass
         else:
-            tache.end_date = None 
+            tache.end_date = None
 
         db.session.commit()
-    
-    return redirect(url_for('home'))
-@app.route('/task/delete', methods=['POST'])
+
+    return redirect(url_for("home"))
+
+
+@app.route("/task/delete", methods=["POST"])
 @auth_role("member")
 def delete_task():
-    task_id = request.form.get('task_id')
+    task_id = request.form.get("task_id")
     tache = Tache.query.get(task_id)
     if tache:
         db.session.delete(tache)
         db.session.commit()
-    return redirect(url_for('home'))
+    return redirect(url_for("home"))
+
+
 @app.route("/profile")
 @auth_role("member")
 def profile():
     return render_template("profile.html", name=current_user.name)
-
-
-
-
-
-
-
 
 
 @app.route("/rgpd", methods=["GET"])
@@ -193,28 +314,40 @@ def rgpd():
     return render_template("rgpd.html")
 
 
-@app.route('/intervenant')
+@app.route("/intervenant")
 @auth_role("member")
 def read_intervenants():
-    intervenants = Intervenant.query.all()
+    # Compétences et documents chargés en une requête chacun pour tous les intervenants (au lieu d'une par intervenant)
+    intervenants = Intervenant.query.options(
+        selectinload(Intervenant.competences).selectinload(
+            Intervenant_Competence.competence
+        ),
+        selectinload(Intervenant.documents),
+    ).all()
     toutes_competences = Competence.query.all()
     return render_template(
-        'intervenants.html',
+        "intervenants.html",
         intervenants=intervenants,
-        liste_competences=toutes_competences
+        liste_competences=toutes_competences,
     )
 
-@app.route('/intervenant/<int:intervenant_id>')
+
+@app.route("/intervenant/<int:intervenant_id>")
+@auth_role("member")
 def intervenant_profile(intervenant_id):
-    intervenant = Intervenant.query.get_or_404(intervenant_id)
-    return render_template('intervenant_profile.html', intervenant=intervenant)
+    intervenant = Intervenant.query.options(
+        selectinload(Intervenant.competences).selectinload(Intervenant_Competence.competence),
+        selectinload(Intervenant.portfolios).selectinload(Intervenant_Portfolio.portfolio),
+        selectinload(Intervenant.documents).selectinload(Intervenant_Document.document),
+    ).get_or_404(intervenant_id)
+    return render_template("intervenant_profile.html", intervenant=intervenant)
 
 
-@app.route('/intervenant/add', methods=['GET', 'POST'])
+@app.route("/intervenant/add", methods=["GET", "POST"])
 @auth_role("member")
 def create_intervenant():
     form = IntervenantForm()
-    if form.validate_on_submit():    
+    if form.validate_on_submit():
         intervenant = Intervenant(
             nom=form.nom.data,
             prenom=form.prenom.data,
@@ -223,7 +356,7 @@ def create_intervenant():
             statut=form.statut.data,
             school_year=form.school_year.data,
             major=form.major.data,
-            disponibilite=form.disponibilite.data
+            disponibilite=form.disponibilite.data,
         )
         db.session.add(intervenant)
         db.session.flush()
@@ -231,14 +364,13 @@ def create_intervenant():
         for entry in form.competences.entries:
             comp = Intervenant_Competence(
                 competence_id=entry.form.competence_id.data,
-                niveau_competence=entry.form.niveau_competence.data
+                niveau_competence=entry.form.niveau_competence.data,
             )
             intervenant.competences.append(comp)
-            
+
         for entry in form.portfolios.entries:
-            port = Intervenant_Portfolio(                
-                portfolio_id=entry.form.portfolio_id.data,
-                url=entry.form.url.data
+            port = Intervenant_Portfolio(
+                portfolio_id=entry.form.portfolio_id.data, url=entry.form.url.data
             )
             intervenant.portfolios.append(port)
 
@@ -247,19 +379,21 @@ def create_intervenant():
             filename = None
             if f:
                 filename = f.filename
-                f.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
-            
+                f.save(os.path.join(app.config["UPLOAD_FOLDER"], filename))
+
             doc = Intervenant_Document(
-                document_id=entry.form.document_id.data,
-                filename=filename
+                document_id=entry.form.document_id.data, filename=filename
             )
             intervenant.documents.append(doc)
         db.session.commit()
-        flash('Intervenant ajouté avec succès!', 'success')
-        return redirect(url_for('read_intervenants'))
-    return render_template('edit_intervenant.html', form=form, title="Ajouter un Intervenant")
+        flash("Intervenant ajouté avec succès!", "success")
+        return redirect(url_for("read_intervenants"))
+    return render_template(
+        "edit_intervenant.html", form=form, title="Ajouter un Intervenant"
+    )
 
-@app.route('/intervenant/edit/<int:intervenant_id>', methods=['GET', 'POST'])
+
+@app.route("/intervenant/edit/<int:intervenant_id>", methods=["GET", "POST"])
 @auth_role("member")
 def edit_intervenant(intervenant_id):
     intervenant = Intervenant.query.get_or_404(intervenant_id)
@@ -280,16 +414,15 @@ def edit_intervenant(intervenant_id):
             intervenant.documents.clear()
             db.session.flush()
             for entry in form.competences.entries:
-                comp = Intervenant_Competence(                    
+                comp = Intervenant_Competence(
                     competence_id=entry.form.competence_id.data,
-                    niveau_competence=entry.form.niveau_competence.data
+                    niveau_competence=entry.form.niveau_competence.data,
                 )
                 intervenant.competences.append(comp)
-                
+
             for entry in form.portfolios.entries:
-                port = Intervenant_Portfolio(                    
-                    portfolio_id=entry.form.portfolio_id.data,
-                    url=entry.form.url.data
+                port = Intervenant_Portfolio(
+                    portfolio_id=entry.form.portfolio_id.data, url=entry.form.url.data
                 )
                 intervenant.portfolios.append(port)
 
@@ -298,36 +431,41 @@ def edit_intervenant(intervenant_id):
                 filename = None
                 if f:
                     filename = f.filename
-                    f.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))  
+                    f.save(os.path.join(app.config["UPLOAD_FOLDER"], filename))
                 doc = Intervenant_Document(
-                    document_id=entry.form.document_id.data,
-                    filename=filename
+                    document_id=entry.form.document_id.data, filename=filename
                 )
                 intervenant.documents.append(doc)
-            
+
             db.session.commit()
-            flash('Intervenant mis à jour avec succès!', 'success')
-            return redirect(url_for('read_intervenants'))
+            flash("Intervenant mis à jour avec succès!", "success")
+            return redirect(url_for("read_intervenants"))
         except Exception as e:
             db.session.rollback()
-            flash(f'Erreur lors de la mise à jour : {e}', 'danger')
-    return render_template('edit_intervenant.html', form=form, title=f"Modifier {intervenant.prenom} {intervenant.nom}")
+            flash(f"Erreur lors de la mise à jour : {e}", "danger")
+    return render_template(
+        "edit_intervenant.html",
+        form=form,
+        title=f"Modifier {intervenant.prenom} {intervenant.nom}",
+    )
 
-@app.route('/intervenant/delete/<int:intervenant_id>', methods=['POST'])
+
+@app.route("/intervenant/delete/<int:intervenant_id>", methods=["POST"])
 @auth_role("member")
 def delete_intervenant(intervenant_id):
     intervenant = Intervenant.query.get_or_404(intervenant_id)
     try:
         db.session.delete(intervenant)
         db.session.commit()
-        flash('Intervenant supprimé avec succès!', 'success')
+        flash("Intervenant supprimé avec succès!", "success")
     except Exception as e:
         db.session.rollback()
-        flash(f'Erreur lors de la suppression de l\'intervenant : {e}', 'danger')
-    return redirect(url_for('read_intervenants'))
+        flash(f"Erreur lors de la suppression de l'intervenant : {e}", "danger")
+    return redirect(url_for("read_intervenants"))
+
 
 # /admin/competence
-@app.route('/admin/<string:nom_modele>')
+@app.route("/admin/<string:nom_modele>")
 @auth_role("admin")
 def lister_elements(nom_modele):
     Modele = MODELES_DISPONIBLES.get(nom_modele)
@@ -335,9 +473,12 @@ def lister_elements(nom_modele):
         abort(404)
     elements = Modele.query.all()
     titre = f"Gestion des {nom_modele.capitalize()}s"
-    return render_template('list_items.html', elements=elements, nom_modele=nom_modele, titre=titre)
+    return render_template(
+        "list_items.html", elements=elements, nom_modele=nom_modele, titre=titre
+    )
 
-@app.route('/admin/<string:nom_modele>/add', methods=['GET', 'POST'])
+
+@app.route("/admin/<string:nom_modele>/add", methods=["GET", "POST"])
 @auth_role("admin")
 def ajouter_element(nom_modele):
     Modele = MODELES_DISPONIBLES.get(nom_modele)
@@ -351,81 +492,99 @@ def ajouter_element(nom_modele):
         try:
             db.session.add(element)
             db.session.commit()
-            flash(f'{nom_modele.capitalize()} ajouté avec succès!', 'success')
-            return redirect(url_for('lister_elements', nom_modele=nom_modele))
+            flash(f"{nom_modele.capitalize()} ajouté avec succès!", "success")
+            return redirect(url_for("lister_elements", nom_modele=nom_modele))
         except Exception as e:
             db.session.rollback()
-            flash(f'Erreur lors de l\'ajout : {e}', 'danger')
+            flash(f"Erreur lors de l'ajout : {e}", "danger")
 
     titre = f"Ajouter un(e) {nom_modele.capitalize()}"
-    return render_template('edit_item.html', form=form, titre=titre)
+    return render_template("edit_item.html", form=form, titre=titre)
 
 
 @app.route("/intervenant/import", methods=["POST"])
 @auth_role("member")
 def import_intervenant():
-    form = UploadIntervenantForm(meta={'csrf': False})
+    form = UploadIntervenantForm(meta={"csrf": False})
     if form.validate_on_submit():
-        file = form.file.data 
-        csv_file = TextIOWrapper(file, encoding='utf-8-sig')
-        csv_reader = csv.DictReader(csv_file, delimiter=';')
-        
+        file = form.file.data
+        csv_file = TextIOWrapper(file, encoding="utf-8-sig")
+        csv_reader = csv.DictReader(csv_file, delimiter=";")
+
         for row in csv_reader:
             try:
-                exists = Intervenant.query.filter_by(email=row.get('email')).first()
+                exists = Intervenant.query.filter_by(email=row.get("email")).first()
                 if not exists:
                     intervenant = Intervenant(
-                        nom=row.get('nom'),
-                        prenom=row.get('prenom'),
-                        email=row.get('email'),
-                        phone=row.get('phone'),
-                        statut=row.get('statut'),
-                        school_year=row.get('school_year'),
-                        major=row.get('major'),
-                        disponibilite=int(row.get('disponibilite', 0))
+                        nom=row.get("nom"),
+                        prenom=row.get("prenom"),
+                        email=row.get("email"),
+                        phone=row.get("phone"),
+                        statut=row.get("statut"),
+                        school_year=row.get("school_year"),
+                        major=row.get("major"),
+                        disponibilite=int(row.get("disponibilite", 0)),
                     )
                     db.session.add(intervenant)
             except Exception as e:
                 print(f"Erreur ligne {row}: {e}")
-                
+
         db.session.commit()
         flash("Import des intervenants terminé !", "success")
-    else: 
+    else:
         flash("Erreur lors de l'import (Fichier manquant ou invalide)", "danger")
     return redirect(url_for("read_intervenants"))
+
 
 @app.route("/intervenant/export")
 @auth_role("member")
 def export_intervenant():
     intervenants = Intervenant.query.all()
     output = io.StringIO()
-    output.write("\ufeff") 
+    output.write("\ufeff")
     ecriture = csv.writer(output, delimiter=";")
-    categories = ['nom', 'prenom', 'email', 'phone', 'statut', 'school_year', 'major', 'disponibilite']
+    categories = [
+        "nom",
+        "prenom",
+        "email",
+        "phone",
+        "statut",
+        "school_year",
+        "major",
+        "disponibilite",
+    ]
     ecriture.writerow(categories)
-    
-    for i in intervenants: 
-        ecriture.writerow([
-            i.nom, i.prenom, i.email, i.phone, 
-            i.statut, i.school_year, i.major, i.disponibilite
-        ])
-        
+
+    for i in intervenants:
+        ecriture.writerow(
+            [
+                i.nom,
+                i.prenom,
+                i.email,
+                i.phone,
+                i.statut,
+                i.school_year,
+                i.major,
+                i.disponibilite,
+            ]
+        )
+
     output.seek(0)
     reponse = make_response(output.getvalue())
-    reponse.headers["Content-Disposition"] = "attachment; filename=export_intervenants.csv"
+    reponse.headers["Content-Disposition"] = (
+        "attachment; filename=export_intervenants.csv"
+    )
     reponse.headers["Content-type"] = "text/csv"
     return reponse
 
 
-
-
-@app.route('/admin/<string:nom_modele>/edit/<int:element_id>', methods=['GET', 'POST'])
+@app.route("/admin/<string:nom_modele>/edit/<int:element_id>", methods=["GET", "POST"])
 @auth_role("admin")
 def modifier_element(nom_modele, element_id):
     Modele = MODELES_DISPONIBLES.get(nom_modele)
     if not Modele:
         abort(404)
-    
+
     element = Modele.query.get_or_404(element_id)
     Formulaire = create_form_from_model(Modele)
     form = Formulaire(obj=element)
@@ -433,47 +592,52 @@ def modifier_element(nom_modele, element_id):
         form.populate_obj(element)
         try:
             db.session.commit()
-            flash(f'{nom_modele.capitalize()} mis à jour avec succès!', 'success')
-            return redirect(url_for('lister_elements', nom_modele=nom_modele))
+            flash(f"{nom_modele.capitalize()} mis à jour avec succès!", "success")
+            return redirect(url_for("lister_elements", nom_modele=nom_modele))
         except Exception as e:
             db.session.rollback()
-            flash(f'Erreur lors de la mise à jour : {e}', 'danger')
+            flash(f"Erreur lors de la mise à jour : {e}", "danger")
     titre = f"Modifier un(e) {nom_modele.capitalize()}"
-    return render_template('edit_item.html', form=form, titre=titre)
+    return render_template("edit_item.html", form=form, titre=titre)
 
-@app.route('/admin/<string:nom_modele>/delete/<int:element_id>', methods=['POST'])
+
+@app.route("/admin/<string:nom_modele>/delete/<int:element_id>", methods=["POST"])
 @auth_role("admin")
 def supprimer_element(nom_modele, element_id):
     Modele = MODELES_DISPONIBLES.get(nom_modele)
     if not Modele:
         abort(404)
-        
+
     element = Modele.query.get_or_404(element_id)
     try:
         db.session.delete(element)
         db.session.commit()
-        flash(f'{nom_modele.capitalize()} supprimé avec succès!', 'success')
+        flash(f"{nom_modele.capitalize()} supprimé avec succès!", "success")
     except Exception as e:
         db.session.rollback()
-        flash(f'Erreur lors de la suppression : {e}', 'danger')
-    return redirect(url_for('lister_elements', nom_modele=nom_modele))
+        flash(f"Erreur lors de la suppression : {e}", "danger")
+    return redirect(url_for("lister_elements", nom_modele=nom_modele))
 
-@app.route('/client')
+
+@app.route("/client")
 @auth_role("member")
 def read_client():
     client = Client.query.all()
-    return render_template('client.html', clients=client)
+    return render_template("client.html", clients=client)
 
-@app.route('/client/<int:client_id>')
+
+@app.route("/client/<int:client_id>")
+@auth_role("member")
 def client_profile(client_id):
-    client = Client.query.get_or_404(client_id)
-    return render_template('client_profile.html', client=client)
+    # Ancienne adresse de la fiche client (le template attend un formulaire que cette vue ne fournissait pas)
+    return redirect(url_for("profile_client", id=client_id), code=301)
 
-@app.route('/client/add', methods=['GET', 'POST'])
+
+@app.route("/client/add", methods=["GET", "POST"])
 @auth_role("member")
 def create_client():
     form = ClientForm()
-    if form.validate_on_submit():    
+    if form.validate_on_submit():
         client = Client(
             company_name=form.company_name.data,
             contact_name=form.contact_name.data,
@@ -482,18 +646,21 @@ def create_client():
             address=form.address.data,
             zip_code=form.zip_code.data,
             website=form.website.data,
-            activity_sector = form.activity_sector.data,
-            city = form.city.data 
+            activity_sector=form.activity_sector.data,
+            city=form.city.data,
         )
         db.session.add(client)
         db.session.flush()
 
         db.session.commit()
-        flash('Client ajouté avec succès!', 'success')
-        return redirect(url_for('read_client'))
-    return render_template('edit_client.html', form=form, title="Ajouter un Intervenant")
+        flash("Client ajouté avec succès!", "success")
+        return redirect(url_for("read_client"))
+    return render_template(
+        "edit_client.html", form=form, title="Ajouter un Intervenant"
+    )
 
-@app.route('/client/edit/<int:client_id>', methods=['GET', 'POST'])
+
+@app.route("/client/edit/<int:client_id>", methods=["GET", "POST"])
 @auth_role("member")
 def edit_client(client_id):
     client = Client.query.get_or_404(client_id)
@@ -501,63 +668,66 @@ def edit_client(client_id):
 
     if form.validate_on_submit():
         try:
-            client.company_name=form.company_name.data
-            client.contact_name=form.contact_name.data
-            client.email=form.email.data
-            client.phone=form.phone.data
-            client.address=form.address.data
-            client.zip_code=form.zip_code.data
-            client.website=form.website.data
+            client.company_name = form.company_name.data
+            client.contact_name = form.contact_name.data
+            client.email = form.email.data
+            client.phone = form.phone.data
+            client.address = form.address.data
+            client.zip_code = form.zip_code.data
+            client.website = form.website.data
             client.activity_sector = form.activity_sector.data
-            client.city = form.city.data 
+            client.city = form.city.data
 
             db.session.flush()
-            
+
             db.session.commit()
-            flash('Client mis à jour avec succès!', 'success')
-            return redirect(url_for('read_client'))
+            flash("Client mis à jour avec succès!", "success")
+            return redirect(url_for("read_client"))
         except Exception as e:
             db.session.rollback()
-            flash(f'Erreur lors de la mise à jour : {e}', 'danger')
-    return render_template('edit_client.html', form=form, title=f"Modifier {client.company_name}")
+            flash(f"Erreur lors de la mise à jour : {e}", "danger")
+    return render_template(
+        "edit_client.html", form=form, title=f"Modifier {client.company_name}"
+    )
 
-@app.route('/client/delete/<int:client_id>', methods=['POST'])
+
+@app.route("/client/delete/<int:client_id>", methods=["POST"])
 @auth_role("member")
 def delete_client(client_id):
     client = Client.query.get_or_404(client_id)
     try:
         db.session.delete(client)
         db.session.commit()
-        flash('Client supprimé avec succès!', 'success')
+        flash("Client supprimé avec succès!", "success")
     except Exception as e:
         db.session.rollback()
-        flash(f'Erreur lors de la suppression du client : {e}', 'danger')
-    return redirect(url_for('read_client'))
+        flash(f"Erreur lors de la suppression du client : {e}", "danger")
+    return redirect(url_for("read_client"))
 
 
 @app.route("/client/import", methods=["POST"])
 @auth_role("member")
 def import_client():
-    form = UploadClientForm(meta={'csrf': False})
+    form = UploadClientForm(meta={"csrf": False})
     if form.validate_on_submit():
-        file = form.file.data 
-        csv_file = TextIOWrapper(file, encoding='utf-8')
-        csv_reader = csv.DictReader(csv_file, delimiter=';')
+        file = form.file.data
+        csv_file = TextIOWrapper(file, encoding="utf-8")
+        csv_reader = csv.DictReader(csv_file, delimiter=";")
         for row in csv_reader:
-                client = Client(
-                    company_name=row.get('company_name'),
-                    contact_name=row.get('contact_name'),
-                    email=row.get('email'),
-                    phone=row.get('phone'),
-                    address=row.get('address'),
-                    city=row.get('city'),
-                    zip_code=row.get('zip_code'),
-                    activity_sector=row.get('activity_sector'),
-                    website=row.get('website')
-                )
-                db.session.add(client)
+            client = Client(
+                company_name=row.get("company_name"),
+                contact_name=row.get("contact_name"),
+                email=row.get("email"),
+                phone=row.get("phone"),
+                address=row.get("address"),
+                city=row.get("city"),
+                zip_code=row.get("zip_code"),
+                activity_sector=row.get("activity_sector"),
+                website=row.get("website"),
+            )
+            db.session.add(client)
         db.session.commit()
-    else: 
+    else:
         flash("Pas de fichier", "danger")
     return redirect(url_for("read_client"))
 
@@ -568,142 +738,171 @@ def export_client():
     client = Client.query.all()
     output = io.StringIO()
     output.write("\ufeff")
-    ecriture = csv.writer(output,delimiter = ";")
-    categories = ['company_name', 'contact_name', 'email', 'phone', 'address', 'city', 'zip_code', 'activity_sector', 'website']
+    ecriture = csv.writer(output, delimiter=";")
+    categories = [
+        "company_name",
+        "contact_name",
+        "email",
+        "phone",
+        "address",
+        "city",
+        "zip_code",
+        "activity_sector",
+        "website",
+    ]
     ecriture.writerow(categories)
-    for client in client: 
-        ecriture.writerow([
-            client.company_name,
-            client.contact_name,
-            client.email,
-            client.phone,
-            client.address,
-            client.city,
-            client.zip_code,
-            client.activity_sector,
-            client.website
-        ])
+    for client in client:
+        ecriture.writerow(
+            [
+                client.company_name,
+                client.contact_name,
+                client.email,
+                client.phone,
+                client.address,
+                client.city,
+                client.zip_code,
+                client.activity_sector,
+                client.website,
+            ]
+        )
     output.seek(0)
     reponse = make_response(output.getvalue())
     reponse.headers["Content-Disposition"] = "attachment; filename=export_clients.csv"
     reponse.headers["Content-type"] = "text/csv"
-    return reponse 
-@app.route('/client/profile/<int:id>',methods=['GET', 'POST'])
+    return reponse
+
+
+@app.route("/client/profile/<int:id>", methods=["GET", "POST"])
 @auth_role("member")
 def profile_client(id):
     client = Client.query.get_or_404(id)
     projets_client = Projet.query.filter_by(client_id=client.id).all()
     form = InteractionForm()
-    
+
     if form.validate_on_submit():
         nouvelle_interaction = Interaction(
-            content=form.content.data,
-            client_id=client.id,
-            date=datetime.now()
+            content=form.content.data, client_id=client.id, date=datetime.now()
         )
         db.session.add(nouvelle_interaction)
         db.session.commit()
-        flash('Interaction ajoutée avec succès.', 'success')
-        return redirect(url_for('profile_client', id=client.id))
-    return render_template('client_profile.html', client=client, projets=projets_client,form=form)
-#Projets:
-@app.route('/projets')
+        flash("Interaction ajoutée avec succès.", "success")
+        return redirect(url_for("profile_client", id=client.id))
+    return render_template(
+        "client_profile.html", client=client, projets=projets_client, form=form
+    )
+
+
+# Projets:
+@app.route("/projets")
 @auth_role("member")
 def read_projets():
-    projets = Projet.query.all()
+    # Client et intervenants de chaque projet chargés en une requête chacun (au lieu d'une par projet)
+    projets = Projet.query.options(
+        selectinload(Projet.client),
+        selectinload(Projet.intervenants).selectinload(Projet_Intervenant.intervenant),
+    ).all()
     intervenants = Intervenant.query.all()
-    return render_template('projets.html', projets=projets,intervenants=intervenants)
+    return render_template("projets.html", projets=projets, intervenants=intervenants)
 
-@app.route('/projets/add', methods=['GET', 'POST'])
+
+@app.route("/projets/add", methods=["GET", "POST"])
 @auth_role("member")
 def create_projet():
-    
+
     form = ProjetForm()
-    if form.validate_on_submit():    
+    if form.validate_on_submit():
         projet = Projet(
             name=form.name.data,
-            client_id = form.client_id.data,
-            description = form.description.data,
-            start_date = form.start_date.data,
-            end_date = form.end_date.data,
-            status = form.status.data
+            client_id=form.client_id.data,
+            description=form.description.data,
+            start_date=form.start_date.data,
+            end_date=form.end_date.data,
+            status=form.status.data,
         )
         db.session.add(projet)
         db.session.flush()
         for entry in form.competences.entries:
             comp = ProjetCompetence(
                 competence_id=entry.form.competence_id.data,
-                niveau_requis=entry.form.niveau_requis.data
+                niveau_requis=entry.form.niveau_requis.data,
             )
             projet.competences_requises.append(comp)
         for intervenant_id in form.intervenants.data:
-            liaison = Projet_Intervenant(projet_id=projet.id, intervenant_id=intervenant_id)
+            liaison = Projet_Intervenant(
+                projet_id=projet.id, intervenant_id=intervenant_id
+            )
             db.session.add(liaison)
         db.session.commit()
-        flash('Projet ajouté avec succès!', 'success')
-        return redirect(url_for('read_projets'))
-    return render_template('edit_projet.html', form=form, title="Ajouter un Projet")
+        flash("Projet ajouté avec succès!", "success")
+        return redirect(url_for("read_projets"))
+    return render_template("edit_projet.html", form=form, title="Ajouter un Projet")
 
-@app.route('/projets/edit/<int:projet_id>', methods=['GET', 'POST'])
+
+@app.route("/projets/edit/<int:projet_id>", methods=["GET", "POST"])
 @auth_role("member")
 def edit_projet(projet_id):
     projet = Projet.query.get_or_404(projet_id)
     form = ProjetForm(obj=projet)
 
-    if request.method == 'GET':
-        form.intervenants.data = [liaison.intervenant_id for liaison in projet.intervenants]
-    
+    if request.method == "GET":
+        form.intervenants.data = [
+            liaison.intervenant_id for liaison in projet.intervenants
+        ]
+
     if form.validate_on_submit():
         try:
-            projet.name=form.name.data
+            projet.name = form.name.data
             projet.client_id = form.client_id.data
             projet.description = form.description.data
             projet.start_date = form.start_date.data
             projet.end_date = form.end_date.data
             form.status = form.status.data
             Projet_Intervenant.query.filter_by(projet_id=projet.id).delete()
-            projet.competences_requises = [] 
+            projet.competences_requises = []
             for entry in form.competences.entries:
                 nouvelle_comp = ProjetCompetence(
                     competence_id=entry.form.competence_id.data,
-                    niveau_requis=entry.form.niveau_requis.data
+                    niveau_requis=entry.form.niveau_requis.data,
                 )
                 projet.competences_requises.append(nouvelle_comp)
             for intervenant_id in form.intervenants.data:
                 nouvelle_liaison = Projet_Intervenant(
-                    projet_id=projet.id, 
-                    intervenant_id=intervenant_id
+                    projet_id=projet.id, intervenant_id=intervenant_id
                 )
                 db.session.add(nouvelle_liaison)
-            
+
             db.session.commit()
-            flash('Projet mis à jour avec succès!', 'success')
-            print("test")
-            return redirect(url_for('read_projets'))
+            flash("Projet mis à jour avec succès!", "success")
+            return redirect(url_for("read_projets"))
         except Exception as e:
             db.session.rollback()
             print(e)
-            flash(f'Erreur lors de la mise à jour : {e}', 'danger')
-    return render_template('edit_projet.html', form=form, title=f"Modifier {projet.name}")
+            flash(f"Erreur lors de la mise à jour : {e}", "danger")
+    return render_template(
+        "edit_projet.html", form=form, title=f"Modifier {projet.name}"
+    )
 
-@app.route('/projets/delete/<int:projet_id>', methods=['POST'])
+
+@app.route("/projets/delete/<int:projet_id>", methods=["POST"])
 @auth_role("member")
 def delete_projet(projet_id):
     projet = Projet.query.get_or_404(projet_id)
     try:
         db.session.delete(projet)
         db.session.commit()
-        flash('Projet supprimé avec succès!', 'success')
+        flash("Projet supprimé avec succès!", "success")
     except Exception as e:
         db.session.rollback()
-        flash(f'Erreur lors de la suppression du projet : {e}', 'danger')
-    return redirect(url_for('read_projets'))
+        flash(f"Erreur lors de la suppression du projet : {e}", "danger")
+    return redirect(url_for("read_projets"))
 
-@app.route('/projet/profile/<int:id>')
+
+@app.route("/projet/profile/<int:id>")
 @auth_role("member")
 def profile_projet(id):
     projet = Projet.query.get_or_404(id)
-    return render_template('projet_profile.html', projet=projet)
+    return render_template("projet_profile.html", projet=projet)
+
 
 @app.after_request
 def disable_cache(response):
@@ -711,11 +910,15 @@ def disable_cache(response):
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
     return response
+
+
 from algo import gale_shapley
+
+
 def calculer_score_matching(projet, intervenant):
     score = 0
     besoins = {b.competence_id: b.niveau_requis for b in projet.competences_requises}
-    
+
     if not besoins:
         return 0
 
@@ -728,76 +931,86 @@ def calculer_score_matching(projet, intervenant):
 
     return score
 
-@app.route('/matching')
+
+@app.route("/matching")
 @auth_role("member")
 def matching_page():
-    projets = Projet.query.all()
-    intervenants = Intervenant.query.all()
-    
+    # Les scores lisent les compétences de chaque projet et de chaque intervenant : on les charge d'un coup
+    projets = Projet.query.options(selectinload(Projet.competences_requises), selectinload(Projet.client)).all()
+    intervenants = Intervenant.query.options(selectinload(Intervenant.competences)).all()
+
     prefs_intervenants = {}
     prefs_projets = {}
-    
+
     for p in projets:
         classement = []
         for i in intervenants:
             s = calculer_score_matching(p, i)
             classement.append((i.id, s))
-        
+
         classement.sort(key=lambda x: x[1], reverse=True)
-        prefs_projets[p.id] = [c[0] for c in classement] 
-        
+        prefs_projets[p.id] = [c[0] for c in classement]
+
     for i in intervenants:
         classement = []
         for p in projets:
             s = calculer_score_matching(p, i)
             classement.append((p.id, s))
-            
+
         classement.sort(key=lambda x: x[1], reverse=True)
         prefs_intervenants[i.id] = [c[0] for c in classement]
 
     couples_ids = gale_shapley(prefs_intervenants, prefs_projets)
-    
+
     resultats_affichage = []
     ids_projets_assignes = []
-    
+
     for p_id, i_id in couples_ids.items():
         projet = Projet.query.get(p_id)
         intervenant = Intervenant.query.get(i_id)
         if projet and intervenant:
             score = calculer_score_matching(projet, intervenant)
-            resultats_affichage.append({
-                'projet': projet,
-                'intervenant': intervenant,
-                'score': score
-            })
+            resultats_affichage.append(
+                {"projet": projet, "intervenant": intervenant, "score": score}
+            )
             ids_projets_assignes.append(p_id)
-            
+
     projets_orphelins = [p for p in projets if p.id not in ids_projets_assignes]
 
-    return render_template('matching.html', results=resultats_affichage, orphelins=projets_orphelins)
+    return render_template(
+        "matching.html", results=resultats_affichage, orphelins=projets_orphelins
+    )
 
 
 @app.route("/projets/import", methods=["POST"])
 @auth_role("member")
 def import_projet():
-    form = UploadProjetForm(meta={'csrf': False})
+    form = UploadProjetForm(meta={"csrf": False})
     if form.validate_on_submit():
-        file = form.file.data 
-        csv_file = TextIOWrapper(file, encoding='utf-8-sig')
-        csv_reader = csv.DictReader(csv_file, delimiter=';')
-        
+        file = form.file.data
+        csv_file = TextIOWrapper(file, encoding="utf-8-sig")
+        csv_reader = csv.DictReader(csv_file, delimiter=";")
+
         for row in csv_reader:
             try:
-                d_start = datetime.strptime(row.get('start_date'), '%Y-%m-%d').date() if row.get('start_date') else None
-                d_end = datetime.strptime(row.get('end_date'), '%Y-%m-%d').date() if row.get('end_date') else None
-                
+                d_start = (
+                    datetime.strptime(row.get("start_date"), "%Y-%m-%d").date()
+                    if row.get("start_date")
+                    else None
+                )
+                d_end = (
+                    datetime.strptime(row.get("end_date"), "%Y-%m-%d").date()
+                    if row.get("end_date")
+                    else None
+                )
+
                 projet = Projet(
-                    name=row.get('name'),
-                    description=row.get('description'),
-                    status=row.get('status'),
-                    client_id=int(row.get('client_id')), 
+                    name=row.get("name"),
+                    description=row.get("description"),
+                    status=row.get("status"),
+                    client_id=int(row.get("client_id")),
                     start_date=d_start,
-                    end_date=d_end
+                    end_date=d_end,
                 )
                 db.session.add(projet)
             except Exception as e:
@@ -805,9 +1018,10 @@ def import_projet():
 
         db.session.commit()
         flash("Import des projets terminé !", "success")
-    else: 
+    else:
         flash("Erreur fichier", "danger")
     return redirect(url_for("read_projets"))
+
 
 @app.route("/projets/export")
 @auth_role("member")
@@ -816,20 +1030,22 @@ def export_projet():
     output = io.StringIO()
     output.write("\ufeff")
     ecriture = csv.writer(output, delimiter=";")
-    
-    categories = ['name', 'client_id', 'description', 'start_date', 'end_date', 'status']
+
+    categories = [
+        "name",
+        "client_id",
+        "description",
+        "start_date",
+        "end_date",
+        "status",
+    ]
     ecriture.writerow(categories)
-    
-    for p in projets: 
-        ecriture.writerow([
-            p.name, 
-            p.client_id, 
-            p.description, 
-            p.start_date, 
-            p.end_date, 
-            p.status
-        ])
-        
+
+    for p in projets:
+        ecriture.writerow(
+            [p.name, p.client_id, p.description, p.start_date, p.end_date, p.status]
+        )
+
     output.seek(0)
     reponse = make_response(output.getvalue())
     reponse.headers["Content-Disposition"] = "attachment; filename=export_projets.csv"
@@ -837,11 +1053,7 @@ def export_projet():
     return reponse
 
 
-
-
-
-
-@app.route('/<string:page_name>')
+@app.route("/<string:page_name>")
 @auth_role("member")
 def show_page(page_name):
     try:
@@ -850,7 +1062,5 @@ def show_page(page_name):
         abort(404)
 
 
-
 if __name__ == "__main__":
-    app.run(debug=True, host='0.0.0.0')
-
+    app.run(debug=os.getenv("FLASK_DEBUG") == "1", host="127.0.0.1")

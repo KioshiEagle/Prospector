@@ -86,9 +86,9 @@
 
     <div class="row">
         {% set colonnes = [
-            {'id': 'todo', 'title': 'À FAIRE', 'class': 'bg-secondary text-white', 'tasks': todos},
-            {'id': 'doing', 'title': 'EN COURS', 'class': 'bg-warning text-dark', 'tasks': doings},
-            {'id': 'done', 'title': 'TERMINÉ', 'class': 'bg-success text-white', 'tasks': dones}
+            {'id': 'todo', 'title': 'À FAIRE', 'class': 'bg-secondary text-white'},
+            {'id': 'doing', 'title': 'EN COURS', 'class': 'bg-warning text-dark'},
+            {'id': 'done', 'title': 'TERMINÉ', 'class': 'bg-success text-white'}
         ] %}
 
         {% for col in colonnes %}
@@ -96,43 +96,8 @@
             <div class="card h-100 bg-light shadow-sm">
                 <div class="card-header {{ col.class }} text-center fw-bold">{{ col.title }}</div>
                 <div class="card-body" id="{{ col.id }}" data-statut="{{ col.id }}" style="min-height: 400px;">
-                    {% for t in col.tasks %}
-                        <div class="card mb-2 task-card shadow-sm" 
-                             data-id="{{ t.id }}" 
-                             
-                             /* IDs pour l'édition (Modale) */
-                             data-p-id="{{ t.projet_id or '' }}" 
-                             data-i-id="{{ t.intervenant_id or '' }}"
-                             
-                             /* Noms pour le filtrage (Recherche texte) */
-                             data-nom-projet="{{ t.projet.name if t.projet else '' }}"
-                             data-nom-client="{{ t.projet.client.company_name if t.projet and t.projet.client else '' }}"
-                             data-nom-intervenant="{{ t.intervenant.prenom }} {{ t.intervenant.nom if t.intervenant else '' }}">
-                            
-                            <div class="card-body p-2">
-                                <div class="d-flex justify-content-between align-items-start mb-1">
-                                    <span class="badge bg-info text-dark text-truncate" style="max-width: 150px;">
-                                        {{ t.projet.name if t.projet else 'Hors Projet' }}
-                                    </span>
-                                    
-                                    <button class="btn btn-sm btn-link text-secondary p-0" 
-                                            onclick="remplirModale(this)" 
-                                            type="button"
-                                            data-bs-toggle="modal" 
-                                            data-bs-target="#modalEditTache" 
-                                            data-name="{{ t.name }}" 
-                                            data-description="{{ t.description }}" 
-                                            data-date="{{ t.end_date }}">
-                                        <i class="fas fa-pen"></i>
-                                    </button>
-                                </div>
-                                <h6 class="card-title mb-1 text-dark">{{ t.name }}</h6>
-                                {% if t.intervenant %}
-                                <small class="text-muted"><i class="fas fa-user me-1"></i>{{ t.intervenant.prenom }}</small>
-                                {% endif %}
-                            </div>
-                        </div>
-                    {% endfor %}
+                    {% set taches, plus = taches_par_statut[col.id] %}
+                    {% with offset = 0 %}{% include "_taches.html" %}{% endwith %}
                 </div>
             </div>
         </div>
@@ -268,9 +233,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const btnShowMenu = document.getElementById('btn-show-menu');
     const menuTypes = document.getElementById('menu-types');
     const containerFilters = document.getElementById('active-filters');
-    const taskCards = document.querySelectorAll('.task-card');
-
-    const normalize = str => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const colonnes = ['todo', 'doing', 'done'];
 
     if(btnShowMenu && menuTypes) {
         btnShowMenu.addEventListener('click', (e) => {
@@ -328,38 +291,49 @@ document.addEventListener('DOMContentLoaded', function() {
         applyFilters(); 
     }
 
-    function applyFilters() {
-        const activeFilters = document.querySelectorAll('.filter-row');
-        
-        taskCards.forEach(card => {
-            let isVisible = true;
-            
-            activeFilters.forEach(filter => {
-                const type = filter.dataset.filterType; 
-                const input = filter.querySelector('input');
-                const valInput = normalize(input.value);
-                
-                if (valInput.length > 0) {
-                    let valCard = "";
-                    if(type === 'client') valCard = normalize(card.getAttribute('data-nom-client') || "");
-                    if(type === 'projet') valCard = normalize(card.getAttribute('data-nom-projet') || "");
-                    if(type === 'intervenant') valCard = normalize(card.getAttribute('data-nom-intervenant') || "");
-
-                    if (!valCard.includes(valInput)) {
-                        isVisible = false;
-                    }
-                }
-            });
-
-            card.style.display = isVisible ? 'block' : 'none';
+    // Les filtres sont appliqués côté serveur : seules les 10 premières tâches de chaque colonne sont dans la page
+    function parametres(statut, offset) {
+        const params = new URLSearchParams({statut: statut, offset: offset});
+        document.querySelectorAll('.filter-row').forEach(filter => {
+            const valeur = filter.querySelector('input').value.trim();
+            if (valeur) params.set(filter.dataset.filterType, valeur);
         });
+        return params;
     }
 
-    ['todo', 'doing', 'done'].forEach(function(colId) {
+    function chargerColonne(statut, offset) {
+        return fetch('/taches?' + parametres(statut, offset)).then(r => r.text());
+    }
+
+    let attenteFiltre;
+    function applyFilters() {
+        clearTimeout(attenteFiltre);
+        // On attend que la saisie se calme avant d'interroger le serveur (pas une requête par touche)
+        attenteFiltre = setTimeout(() => {
+            colonnes.forEach(statut => {
+                chargerColonne(statut, 0).then(html => {
+                    document.getElementById(statut).innerHTML = html;
+                });
+            });
+        }, 300);
+    }
+
+    document.addEventListener('click', function(e) {
+        const bouton = e.target.closest('.btn-plus');
+        if (!bouton) return;
+        const zone = bouton.closest('[data-statut]');
+        chargerColonne(zone.dataset.statut, bouton.dataset.offset).then(html => {
+            bouton.insertAdjacentHTML('beforebegin', html);
+            bouton.remove();
+        });
+    });
+
+    colonnes.forEach(function(colId) {
         var zone = document.getElementById(colId);
         if(zone){
             new Sortable(zone, {
-                group: 'partage', 
+                group: 'partage',
+                draggable: '.task-card',
                 animation: 150,
                 onEnd: function (evt) {
                     fetch('/task/update', {
