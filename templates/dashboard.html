@@ -120,20 +120,15 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Projet *</label>
-                        <select name="projet_id" class="form-select" required>
-                            {% for p in projets %}
-                            <option value="{{ p.id }}">{{ p.name }}</option>
-                            {% endfor %}
-                        </select>
+                        <input type="text" id="ajout_projet_texte" class="form-control" required autocomplete="off"
+                               placeholder="Tapez au moins 2 lettres…" data-suggestions="{{ url_for('suggestions', modele='projets') }}">
+                        <input type="hidden" name="projet_id" id="ajout_projet_id">
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Intervenant</label>
-                        <select name="intervenant_id" class="form-select">
-                            <option value="">-- Personne --</option>
-                            {% for i in intervenants %}
-                            <option value="{{ i.id }}">{{ i.prenom }} {{ i.nom }}</option>
-                            {% endfor %}
-                        </select>
+                        <input type="text" id="ajout_intervenant_texte" class="form-control" autocomplete="off"
+                               placeholder="Personne (tapez pour chercher)" data-suggestions="{{ url_for('suggestions', modele='intervenants') }}">
+                        <input type="hidden" name="intervenant_id" id="ajout_intervenant_id">
                     </div>
                     <div class="mb-3">
                         <label>Description</label>
@@ -171,12 +166,9 @@
 
                     <div class="mb-3">
                         <label class="form-label">Intervenant</label>
-                        <select name="intervenant_id" id="edit_intervenant" class="form-select">
-                            <option value="">-- Personne --</option>
-                            {% for i in intervenants %}
-                            <option value="{{ i.id }}">{{ i.prenom }} {{ i.nom }}</option>
-                            {% endfor %}
-                        </select>
+                        <input type="text" id="edit_intervenant_texte" class="form-control" autocomplete="off"
+                               placeholder="Personne (tapez pour chercher)" data-suggestions="{{ url_for('suggestions', modele='intervenants') }}">
+                        <input type="hidden" name="intervenant_id" id="edit_intervenant">
                     </div>
 
                     <div class="mb-3">
@@ -223,6 +215,8 @@ function remplirModale(bouton) {
     if(fieldDesc) fieldDesc.value = bouton.getAttribute('data-description');
     
     if(fieldInter) fieldInter.value = card.getAttribute('data-i-id');
+    const texteInter = document.getElementById('edit_intervenant_texte');
+    if(texteInter) texteInter.value = card.getAttribute('data-i-nom');
     
     if(fieldDate) fieldDate.value = bouton.getAttribute('data-date');
     if(fieldDelId) fieldDelId.value = card.getAttribute('data-id');
@@ -234,6 +228,12 @@ document.addEventListener('DOMContentLoaded', function() {
     const menuTypes = document.getElementById('menu-types');
     const containerFilters = document.getElementById('active-filters');
     const colonnes = ['todo', 'doing', 'done'];
+
+    // Champs projet / intervenant des modales : recherche avec suggestions au lieu de menus avec toute la table
+    [['ajout_projet_texte', 'ajout_projet_id'], ['ajout_intervenant_texte', 'ajout_intervenant_id'],
+     ['edit_intervenant_texte', 'edit_intervenant']].forEach(([texte, cache]) => {
+        champSuggestions(document.getElementById(texte), document.getElementById(cache));
+    });
 
     if(btnShowMenu && menuTypes) {
         btnShowMenu.addEventListener('click', (e) => {
@@ -306,12 +306,16 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     let attenteFiltre;
+    let derniereRecherche = 0;
     function applyFilters() {
         clearTimeout(attenteFiltre);
         // On attend que la saisie se calme avant d'interroger le serveur (pas une requête par touche)
         attenteFiltre = setTimeout(() => {
+            const numero = ++derniereRecherche;
             colonnes.forEach(statut => {
                 chargerColonne(statut, 0).then(html => {
+                    // Les réponses peuvent arriver dans le désordre : on ignore celles d'une recherche dépassée
+                    if (numero !== derniereRecherche) return;
                     document.getElementById(statut).innerHTML = html;
                 });
             });

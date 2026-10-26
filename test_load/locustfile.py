@@ -25,6 +25,7 @@ Variables d'environnement :
     N_RESPONSABLES        nombre de responsables (défaut 2)
     N_ADMINS              nombre d'administrateurs (défaut 1, nécessite seed_users.py --admins)
     N_VISITEURS           nombre de visiteurs qui créent un compte (défaut 1)
+    SANS_MATCHING=1       les responsables ne lancent plus le matching (exports et imports seulement)
 """
 import os
 import random
@@ -182,8 +183,16 @@ class Utilisateur(Connecte):
         self.client.post("/task/update", json={"task_id": random.choice(TACHES),
                                                "status": random.choice(["todo", "doing", "done"])})
 
+    def chercher(self, modele, noms):
+        # Ce qu'envoie le champ de recherche quand on tape le début d'un nom (une requête par pause de frappe)
+        nom = random.choice(noms)
+        self.client.get(f"/suggestions/{modele}", params={"q": nom[:random.randint(4, len(nom))]},
+                        name=f"/suggestions/{modele}")
+
     @task(3)
     def ajouter_tache(self):
+        self.chercher("projets", NOMS_FILTRES["projet"])
+        self.chercher("intervenants", NOMS_FILTRES["intervenant"])
         nom = unique("tache")
         self.client.post("/task/add", data={"name": nom, "description": "Créée par le test de charge",
                                             "projet_id": random.choice(PROJETS),
@@ -194,6 +203,7 @@ class Utilisateur(Connecte):
     @task(2)
     def modifier_tache(self):
         if self.crees["tache"]:
+            self.chercher("intervenants", NOMS_FILTRES["intervenant"])
             self.client.post("/task/edit", data={"task_id": random.choice(self.crees["tache"]), "name": unique("tache"),
                                                  "description": "Modifiée", "intervenant_id": "", "end_date": ""})
 
@@ -279,7 +289,8 @@ class Responsable(Connecte):
     fixed_count = int(os.getenv("N_RESPONSABLES", 2))
     wait_time = between(60, 300)
 
-    @task(4)
+    # SANS_MATCHING=1 : au profil national, un seul matching occupe un thread pendant des dizaines de minutes
+    @task(0 if os.getenv("SANS_MATCHING") else 4)
     def matching(self):
         self.client.get("/matching")
 

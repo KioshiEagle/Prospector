@@ -20,7 +20,7 @@ from flask import (
 from flask_login import LoginManager, current_user
 from flask_migrate import Migrate
 from jinja2 import TemplateNotFound
-from sqlalchemy import event, func
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import selectinload
 
 from auth import auth
@@ -187,25 +187,48 @@ def taches_filtrees(statut, client="", projet="", intervenant="", offset=0):
 @auth_role("member")
 def home():
     if current_user.is_authenticated:
-        # Listes complètes uniquement pour les menus déroulants des modales
-        projets = Projet.query.all()
-        intervenants = Intervenant.query.all()
+        # Plus de listes complètes : les champs projet / intervenant des modales interrogent /suggestions
         stats = {
             "clients": Client.query.count(),
-            "projets": len(projets),
-            "intervenants": len(intervenants),
+            "projets": Projet.query.count(),
+            "intervenants": Intervenant.query.count(),
             "taches_doing": Tache.query.filter_by(status="doing").count(),
         }
         return render_template(
             "dashboard.html",
             stats=stats,
-            projets=projets,
-            intervenants=intervenants,
             taches_par_statut={
                 statut: taches_filtrees(statut) for statut in ("todo", "doing", "done")
             },
         )
     return render_template("login.html")
+
+
+SUGGESTIONS = {
+    # modèle : (identifiant, texte affiché et recherché)
+    "projets": (Projet.id, Projet.name),
+    "intervenants": (Intervenant.id, Intervenant.prenom + " " + Intervenant.nom),
+}
+
+
+@app.route("/suggestions/<modele>")
+@auth_role("member")
+def suggestions(modele):
+    """Suggestions des champs de recherche : 10 résultats au plus, seulement l'identifiant et le nom."""
+    if modele not in SUGGESTIONS:
+        abort(404)
+    texte = sans_accents(request.args.get("q", "").strip())
+    if len(texte) < 2:
+        return jsonify([])
+    identifiant, nom = SUGGESTIONS[modele]
+    # Colonnes seules (pas d'objets ORM) : on n'affiche que l'identifiant et le nom
+    lignes = db.session.execute(
+        select(identifiant, nom)
+        .where(func.sans_accents(nom).contains(texte, autoescape=True))
+        .order_by(nom)
+        .limit(10)
+    ).all()
+    return jsonify([{"id": id_, "nom": texte_affiche} for id_, texte_affiche in lignes])
 
 
 @app.route("/taches")
