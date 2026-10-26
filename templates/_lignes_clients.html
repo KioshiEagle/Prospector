@@ -1,0 +1,46 @@
+{# Lignes du tableau des clients (page courante) : utilisé par client.html et par ?partiel=1 #}
+{% for client in pagination.items %}
+<tr class="client-row">
+
+    <td><a href="{{ url_for('profile_client', id=client.id) }}" class="fw-bold text-dark text-decoration-none">
+{{ client.company_name }}
+</a></td>
+
+    <td>{{ client.contact_name or '-' }}</td>
+    <td>{{ client.city }}</td>
+    <td title="{{ client.address }}">{{ client.address[:20] + '...' if client.address and client.address|length > 20 else client.address }}</td>
+    <td>{{ client.zip_code }}</td>
+    <td>{{ client.phone or '-' }}</td>
+    <td>
+        {% if client.email %}
+            <span class="email-link" data-email="{{ client.email }}" title="Copier l'email">{{ client.email }}</span>
+        {% else %}-{% endif %}
+    </td>
+    <td>
+        {% if client.website %}
+            <a href="{{ client.website }}" target="_blank" class="text-secondary"><i class="fas fa-globe"></i></a>
+        {% else %}-{% endif %}
+    </td>
+    <td>
+        {% if client.activity_sector %}
+            <span class="badge bg-info text-dark">{{ client.activity_sector }}</span>
+        {% else %}-{% endif %}
+    </td>
+
+    <td class="text-end" style="white-space: nowrap;">
+        <a href="{{ url_for('edit_client', client_id=client.id) }}" class="btn btn-sm btn-outline-secondary me-1">
+            <i class="fas fa-pencil-alt"></i> Modifier
+        </a>
+
+        <form action="{{ url_for('delete_client', client_id=client.id) }}" method="POST" onsubmit="return confirm('Êtes-vous sûr de vouloir supprimer cet intervenant ?');" style="display: inline;">
+                        <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-trash"></i></button>
+                    </form>
+    </td>
+</tr>
+{% else %}
+<tr>
+    <td colspan="10" class="text-center py-4 text-muted {{ 'fst-italic' if filtre_actif }}">
+        {{ 'Aucun résultat ne correspond à vos filtres.' if filtre_actif else 'Aucun client enregistré.' }}
+    </td>
+</tr>
+{% endfor %}

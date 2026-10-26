@@ -1,0 +1,27 @@
+{# Barre de pagination commune aux listes (intervenants, projets, clients). Les liens data-page sont interceptés
+   par listePaginee() (static/js/script.js) pour garder les filtres actifs. #}
+<div class="d-flex justify-content-between align-items-center mt-3">
+    <small class="text-muted">
+        {{ pagination.total }} résultat{{ 's' if pagination.total > 1 }}
+        {% if pagination.pages > 1 %} · page {{ pagination.page }} / {{ pagination.pages }}{% endif %}
+    </small>
+    {% if pagination.pages > 1 %}
+    <ul class="pagination pagination-sm mb-0">
+        <li class="page-item {{ 'disabled' if not pagination.has_prev }}">
+            <a class="page-link" href="?page={{ pagination.prev_num or 1 }}" {% if pagination.has_prev %}data-page="{{ pagination.prev_num }}"{% endif %}>Précédent</a>
+        </li>
+        {% for numero in pagination.iter_pages(left_edge=1, left_current=2, right_current=2, right_edge=1) %}
+            {% if numero is none %}
+                <li class="page-item disabled"><span class="page-link">…</span></li>
+            {% else %}
+                <li class="page-item {{ 'active' if numero == pagination.page }}">
+                    <a class="page-link" href="?page={{ numero }}" data-page="{{ numero }}">{{ numero }}</a>
+                </li>
+            {% endif %}
+        {% endfor %}
+        <li class="page-item {{ 'disabled' if not pagination.has_next }}">
+            <a class="page-link" href="?page={{ pagination.next_num or pagination.pages }}" {% if pagination.has_next %}data-page="{{ pagination.next_num }}"{% endif %}>Suivant</a>
+        </li>
+    </ul>
+    {% endif %}
+</div>

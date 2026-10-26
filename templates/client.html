@@ -82,62 +82,11 @@
                 <th>Actions</th>
             </tr>
         </thead>
-        <tbody>
-    {% for client in clients %}
-    <tr class="client-row"
-        data-nom="{{ client.company_name|lower }}"
-        data-ville="{{ client.city|lower }}"
-        data-cp="{{ client.zip_code }}"
-        data-secteur="{{ client.activity_sector|lower if client.activity_sector else '' }}">
-
-        <td><a href="{{ url_for('profile_client', id=client.id) }}" class="fw-bold text-dark text-decoration-none">
-    {{ client.company_name }}
-</a></td>
-
-        <td>{{ client.contact_name or '-' }}</td>
-        <td>{{ client.city }}</td>
-        <td title="{{ client.address }}">{{ client.address[:20] + '...' if client.address and client.address|length > 20 else client.address }}</td>
-        <td>{{ client.zip_code }}</td>
-        <td>{{ client.phone or '-' }}</td>
-        <td>
-            {% if client.email %}
-                <span class="email-link" data-email="{{ client.email }}" title="Copier l'email">{{ client.email }}</span>
-            {% else %}-{% endif %}
-        </td>
-        <td>
-            {% if client.website %}
-                <a href="{{ client.website }}" target="_blank" class="text-secondary"><i class="fas fa-globe"></i></a>
-            {% else %}-{% endif %}
-        </td>
-        <td>
-            {% if client.activity_sector %}
-                <span class="badge bg-info text-dark">{{ client.activity_sector }}</span>
-            {% else %}-{% endif %}
-        </td>
-
-        <td class="text-end" style="white-space: nowrap;">
-            <a href="{{ url_for('edit_client', client_id=client.id) }}" class="btn btn-sm btn-outline-secondary me-1">
-                <i class="fas fa-pencil-alt"></i> Modifier
-            </a>
-
-            <form action="{{ url_for('delete_client', client_id=client.id) }}" method="POST" onsubmit="return confirm('Êtes-vous sûr de vouloir supprimer cet intervenant ?');" style="display: inline;">
-                            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-trash"></i></button>
-                        </form>
-        </td>
-    </tr>
-    {% else %}
-    <tr>
-        <td colspan="10" class="text-center py-4 text-muted">Aucun client enregistré.</td>
-    </tr>
-    {% endfor %}
-
-    <tr id="msg-aucun" style="display:none;">
-        <td colspan="10" class="text-center py-4 text-muted fst-italic">
-            Aucun résultat ne correspond à vos filtres.
-        </td>
-    </tr>
-</tbody>
+        <tbody id="lignes">
+            {% include "_lignes_clients.html" %}
+        </tbody>
     </table>
+    <div id="pagination">{% include "_pagination.html" %}</div>
 </div>
 <div class="modal fade" id="importModal" tabindex="-1" aria-labelledby="importModalLabel" aria-hidden="true">
   <div class="modal-dialog">
@@ -174,11 +123,15 @@ document.addEventListener('DOMContentLoaded', function() {
     const containerFilters = document.getElementById('active-filters');
     const btnShowMenu = document.getElementById('btn-show-menu');
     const menuTypes = document.getElementById('menu-types');
-    const msgAucun = document.getElementById('msg-aucun');
-
-    const rows = document.querySelectorAll('.client-row');
-
-    const normalize = str => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    // Les filtres sont appliqu\u00e9s c\u00f4t\u00e9 serveur : seule la page courante est dans le navigateur
+    const filtrer = listePaginee(function() {
+        const params = new URLSearchParams();
+        document.querySelectorAll('.filter-row').forEach(row => {
+            const valeur = row.querySelector('input, select').value.trim();
+            if (valeur) params.set(row.getAttribute('data-filter-type'), valeur);
+        });
+        return params;
+    });
 
     btnShowMenu.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -232,56 +185,29 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function applyFilters() {
-        const activeRows = document.querySelectorAll('.filter-row');
-        let visibleCount = 0;
-
-        rows.forEach(tr => {
-            let isVisible = true;
-
-            activeRows.forEach(row => {
-                const type = row.getAttribute('data-filter-type');
-                const input = row.querySelector('input, select');
-                const valeurCherchee = normalize(input.value.trim());
-
-                if (valeurCherchee === "") return;
-
-                let dataAttr = '';
-                if (type === 'NomEntreprise') dataAttr = 'data-nom';
-                if (type === 'Ville') dataAttr = 'data-ville';
-                if (type === 'CodePostal') dataAttr = 'data-cp';
-                if (type === 'Secteur') dataAttr = 'data-secteur';
-                const valeurLigne = normalize(tr.getAttribute(dataAttr) || "");
-                if (!valeurLigne.includes(valeurCherchee)) {
-                    isVisible = false;
-                }
-            });
-
-            tr.style.display = isVisible ? '' : 'none';
-            if (isVisible) visibleCount++;
-        });
-
-        if(msgAucun) msgAucun.style.display = (visibleCount === 0) ? 'table-row' : 'none';
+        filtrer();
     }
 
-    document.querySelectorAll('.email-link').forEach(span => {
-        span.addEventListener('click', function(e) {
-            const email = this.getAttribute('data-email');
+    // Un seul écouteur sur le tableau : il marche aussi pour les lignes rechargées (filtres, changement de page)
+    document.getElementById('lignes').addEventListener('click', function(e) {
+        const lien = e.target.closest('.email-link');
+        if (!lien) return;
+        const email = lien.getAttribute('data-email');
 
-            navigator.clipboard.writeText(email).then(() => {
+        navigator.clipboard.writeText(email).then(() => {
 
-                const msg = document.createElement('div');
-                msg.textContent = "Copié !";
+            const msg = document.createElement('div');
+            msg.textContent = "Copié !";
 
-                msg.className = 'copy-feedback';
+            msg.className = 'copy-feedback';
 
-                msg.style.top = (e.pageY + 15) + 'px';
-                msg.style.left = e.pageX + 'px';
+            msg.style.top = (e.pageY + 15) + 'px';
+            msg.style.left = e.pageX + 'px';
 
-                document.body.appendChild(msg);
-                setTimeout(() => msg.remove(), 1000);
+            document.body.appendChild(msg);
+            setTimeout(() => msg.remove(), 1000);
 
-            }).catch(err => console.error('Erreur', err));
-        });
+        }).catch(err => console.error('Erreur', err));
     });
 });
 </script>

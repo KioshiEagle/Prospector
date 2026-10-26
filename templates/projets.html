@@ -99,65 +99,27 @@
                 <th>Actions</th>
             </tr>
         </thead>
-        <tbody>
-            {% for p in projets %}
-            {% set intervenant_ids = [] %}
-            {% for liaison in p.intervenants %}
-                {% set _ = intervenant_ids.append(liaison.intervenant.id | string) %}
-            {% endfor %}
-
-            <tr class="projet-row"
-                data-nom="{{ p.name|lower }}"
-                data-client="{{ p.client.company_name|lower }}"
-                data-statut="{{ p.status|lower }}"
-                data-intervenants="{{ intervenant_ids | join(' ') }}">
-                
-                <td><a href="{{ url_for('profile_projet', id=p.id) }}" class="fw-bold text-dark text-decoration-none">{{ p.name }}</a></td>
-                <td>{{ p.client.company_name }}</td>
-                <td>
-                    {% if p.status == 'Terminé' %}
-                        <span class="badge bg-success">{{ p.status }}</span>
-                    {% elif p.status == 'En cours' %}
-                        <span class="badge bg-primary">{{ p.status }}</span>
-                    {% else %}
-                        <span class="badge bg-warning text-dark">{{ p.status }}</span>
-                    {% endif %}
-                </td>
-                <td>
-                    {% for liaison in p.intervenants %}
-                        <span class="badge bg-secondary rounded-pill" title="{{ liaison.intervenant.prenom }} {{ liaison.intervenant.nom }}">
-                        {{ liaison.intervenant.prenom }}{{ liaison.intervenant.nom }}
-                        </span>
-                    {% else %}
-                    <span class="text-muted small">-</span>
-                    {% endfor %}
-                </td>
-                <td><small class="text-muted">{{ p.description[:50] }}...</small></td>
-                <td>
-                    <div class="btn-group" role="group">
-                        <a href="{{ url_for('edit_projet', projet_id=p.id) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-pencil-alt"></i></a>
-                        <form action="{{ url_for('delete_projet', projet_id=p.id) }}" method="POST" onsubmit="return confirm('Supprimer ?');" style="display: inline;">
-                            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-trash"></i></button>
-                        </form>
-                    </div>
-                </td>
-            </tr>
-            {% else %}
-            <tr><td colspan="6" class="text-center py-4">Aucun projet trouvé.</td></tr>
-            {% endfor %}
-            <tr id="msg-aucun" style="display:none;"><td colspan="6" class="text-center py-4 text-muted fst-italic">Aucun résultat.</td></tr>
+        <tbody id="lignes">
+            {% include "_lignes_projets.html" %}
         </tbody>
     </table>
 </div>
+<div id="pagination">{% include "_pagination.html" %}</div>
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const btnShowMenu = document.getElementById('btn-show-menu');
     const menuTypes = document.getElementById('menu-types');
     const containerFilters = document.getElementById('active-filters');
-    const msgAucun = document.getElementById('msg-aucun');
-    const rows = document.querySelectorAll('.projet-row');
-    const normalize = str => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    // Les filtres sont appliqu\u00e9s c\u00f4t\u00e9 serveur : seule la page courante est dans le navigateur
+    const filtrer = listePaginee(function() {
+        const params = new URLSearchParams();
+        document.querySelectorAll('.filter-row').forEach(filter => {
+            const valeur = filter.querySelector('input, select').value.trim();
+            if (valeur) params.set(filter.dataset.filterType, valeur);
+        });
+        return params;
+    });
 
     btnShowMenu.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -206,31 +168,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function applyFilters() {
-        const activeRows = document.querySelectorAll('.filter-row');
-        let visibleCount = 0;
-
-        rows.forEach(tr => {
-            let isVisible = true;
-            activeRows.forEach(filter => {
-                const type = filter.dataset.filterType;
-                const valInput = normalize(filter.querySelector('input, select').value);
-                
-                if(!valInput) return;
-
-                if (type === 'intervenant') {
-                    const ids = tr.getAttribute('data-intervenants').split(' ');
-                    if (!ids.includes(valInput)) isVisible = false;
-                } else {
-                    const valRow = normalize(tr.getAttribute('data-' + type) || '');
-                    if(!valRow.includes(valInput)) isVisible = false;
-                }
-            });
-
-            tr.style.display = isVisible ? '' : 'none';
-            if(isVisible) visibleCount++;
-        });
-
-        if(msgAucun) msgAucun.style.display = (visibleCount === 0) ? 'table-row' : 'none';
+        filtrer();
     }
 });
 </script>

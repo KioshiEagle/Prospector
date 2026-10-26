@@ -77,12 +77,18 @@ def sans_accents(texte):
     ).lower()
 
 
-# SQLite ne sait pas ignorer les accents : on lui ajoute la fonction sans_accents() utilisable dans les requêtes
+# Réglages de chaque connexion SQLite
 with app.app_context():
 
     @event.listens_for(db.engine, "connect")
-    def ajouter_fonctions_sqlite(connexion, _):
+    def configurer_sqlite(connexion, _):
+        # SQLite ne sait pas ignorer les accents : on lui ajoute la fonction sans_accents() utilisable dans les requêtes
         connexion.create_function("sans_accents", 1, sans_accents, deterministic=True)
+        # Mode WAL : les lectures ne sont plus bloquées par les écritures (indispensable avec plusieurs workers)
+        connexion.execute("PRAGMA journal_mode=WAL")
+        # FULL : chaque écriture validée est forcée sur le disque, comme avant le passage en WAL
+        # (NORMAL serait plus rapide mais pourrait perdre les dernières écritures en cas de coupure de courant)
+        connexion.execute("PRAGMA synchronous=FULL")
 
 
 admin.add_view(UserView(User, db.session))
@@ -314,21 +320,58 @@ def rgpd():
     return render_template("rgpd.html")
 
 
+ELEMENTS_PAR_PAGE = 50
+
+
+def liste_paginee(query, gabarit, gabarit_lignes, **contexte):
+    """Une page d'une liste : la page complète, ou seulement ses lignes et sa pagination (JSON)
+    quand le JavaScript la demande avec ?partiel=1 (filtres, changement de page)."""
+    contexte["pagination"] = query.paginate(
+        page=request.args.get("page", 1, type=int), per_page=ELEMENTS_PAR_PAGE, error_out=False
+    )
+    contexte["filtre_actif"] = any(cle not in ("page", "partiel") for cle in request.args)
+    if request.args.get("partiel"):
+        return jsonify(
+            lignes=render_template(gabarit_lignes, **contexte),
+            pagination=render_template("_pagination.html", **contexte),
+        )
+    return render_template(gabarit, **contexte)
+
+
+def filtre_texte(query, colonne, valeur):
+    """Garde les lignes dont la colonne contient la valeur, sans tenir compte de la casse ni des accents."""
+    valeur = valeur.strip()
+    return query.filter(func.sans_accents(colonne).contains(sans_accents(valeur))) if valeur else query
+
+
 @app.route("/intervenant")
 @auth_role("member")
 def read_intervenants():
-    # Compétences et documents chargés en une requête chacun pour tous les intervenants (au lieu d'une par intervenant)
-    intervenants = Intervenant.query.options(
+    # Compétences et documents chargés en une requête chacun pour les intervenants de la page
+    query = Intervenant.query.options(
         selectinload(Intervenant.competences).selectinload(
             Intervenant_Competence.competence
         ),
         selectinload(Intervenant.documents),
-    ).all()
-    toutes_competences = Competence.query.all()
-    return render_template(
-        "intervenants.html",
-        intervenants=intervenants,
-        liste_competences=toutes_competences,
+    ).order_by(Intervenant.id)
+    # Filtre statut : liste des statuts cochés (vide = aucun intervenant)
+    statuts = request.args.get("statuts")
+    if statuts is not None:
+        autorises = [sans_accents(s) for s in statuts.split(",") if s]
+        query = query.filter(func.sans_accents(func.trim(Intervenant.statut)).in_(autorises))
+    # Filtre compétences : chaque critère « id:niveau » doit être rempli (compétence au moins à ce niveau)
+    for critere in request.args.getlist("comp"):
+        id_competence, _, niveau = critere.partition(":")
+        if not id_competence.isdigit():
+            continue
+        query = query.filter(
+            Intervenant.competences.any(
+                (Intervenant_Competence.competence_id == int(id_competence))
+                & (Intervenant_Competence.niveau_competence >= (int(niveau) if niveau.isdigit() else 0))
+            )
+        )
+    return liste_paginee(
+        query, "intervenants.html", "_lignes_intervenants.html", liste_competences=Competence.query.all()
     )
 
 
@@ -622,8 +665,15 @@ def supprimer_element(nom_modele, element_id):
 @app.route("/client")
 @auth_role("member")
 def read_client():
-    client = Client.query.all()
-    return render_template("client.html", clients=client)
+    query = Client.query.order_by(Client.id)
+    for parametre, colonne in (
+        ("NomEntreprise", Client.company_name),
+        ("Ville", Client.city),
+        ("CodePostal", Client.zip_code),
+        ("Secteur", Client.activity_sector),
+    ):
+        query = filtre_texte(query, colonne, request.args.get(parametre, ""))
+    return liste_paginee(query, "client.html", "_lignes_clients.html")
 
 
 @app.route("/client/<int:client_id>")
@@ -796,13 +846,21 @@ def profile_client(id):
 @app.route("/projets")
 @auth_role("member")
 def read_projets():
-    # Client et intervenants de chaque projet chargés en une requête chacun (au lieu d'une par projet)
-    projets = Projet.query.options(
+    # Client et intervenants des projets de la page chargés en une requête chacun
+    query = Projet.query.options(
         selectinload(Projet.client),
         selectinload(Projet.intervenants).selectinload(Projet_Intervenant.intervenant),
-    ).all()
-    intervenants = Intervenant.query.all()
-    return render_template("projets.html", projets=projets, intervenants=intervenants)
+    ).order_by(Projet.id)
+    query = filtre_texte(query, Projet.name, request.args.get("nom", ""))
+    query = filtre_texte(query, Projet.status, request.args.get("statut", ""))
+    client = request.args.get("client", "").strip()
+    if client:
+        query = query.filter(Projet.client.has(func.sans_accents(Client.company_name).contains(sans_accents(client))))
+    intervenant = request.args.get("intervenant", type=int)
+    if intervenant:
+        query = query.filter(Projet.intervenants.any(Projet_Intervenant.intervenant_id == intervenant))
+    # Liste complète des intervenants : uniquement pour le menu du filtre « Intervenant »
+    return liste_paginee(query, "projets.html", "_lignes_projets.html", intervenants=Intervenant.query.all())
 
 
 @app.route("/projets/add", methods=["GET", "POST"])

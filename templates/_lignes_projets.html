@@ -1,0 +1,37 @@
+{# Lignes du tableau des projets (page courante) : utilisé par projets.html et par ?partiel=1 #}
+{% for p in pagination.items %}
+<tr class="projet-row">
+
+    <td><a href="{{ url_for('profile_projet', id=p.id) }}" class="fw-bold text-dark text-decoration-none">{{ p.name }}</a></td>
+    <td>{{ p.client.company_name }}</td>
+    <td>
+        {% if p.status == 'Terminé' %}
+            <span class="badge bg-success">{{ p.status }}</span>
+        {% elif p.status == 'En cours' %}
+            <span class="badge bg-primary">{{ p.status }}</span>
+        {% else %}
+            <span class="badge bg-warning text-dark">{{ p.status }}</span>
+        {% endif %}
+    </td>
+    <td>
+        {% for liaison in p.intervenants %}
+            <span class="badge bg-secondary rounded-pill" title="{{ liaison.intervenant.prenom }} {{ liaison.intervenant.nom }}">
+            {{ liaison.intervenant.prenom }}{{ liaison.intervenant.nom }}
+            </span>
+        {% else %}
+        <span class="text-muted small">-</span>
+        {% endfor %}
+    </td>
+    <td><small class="text-muted">{{ p.description[:50] }}...</small></td>
+    <td>
+        <div class="btn-group" role="group">
+            <a href="{{ url_for('edit_projet', projet_id=p.id) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-pencil-alt"></i></a>
+            <form action="{{ url_for('delete_projet', projet_id=p.id) }}" method="POST" onsubmit="return confirm('Supprimer ?');" style="display: inline;">
+                <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-trash"></i></button>
+            </form>
+        </div>
+    </td>
+</tr>
+{% else %}
+<tr><td colspan="6" class="text-center py-4 {{ 'text-muted fst-italic' if filtre_actif }}">{{ 'Aucun résultat.' if filtre_actif else 'Aucun projet trouvé.' }}</td></tr>
+{% endfor %}

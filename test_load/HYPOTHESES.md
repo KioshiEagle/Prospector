@@ -70,7 +70,7 @@ Exemple pour le profil `national` :
 
   | Catégorie | Actions et poids |
   |---|---|
-  | Pages principales | Dashboard 20, fiche intervenant 20, fiches client 10 + 2, fiche projet 10, listes intervenants 10, projets 10, clients 5 |
+  | Pages principales | Dashboard 20, fiche intervenant 20, fiches client 10 + 2, fiche projet 10, listes intervenants 10, projets 10, clients 5, page suivante ou filtre dans une liste 6 |
   | Kanban | Filtrer 8, afficher plus 4, déplacer une tâche 10, ajouter 3, modifier 2, supprimer 2 |
   | Écritures rares | Interaction client 3. Ajouter, modifier ou supprimer un client, un projet ou un intervenant : 1 chacun |
   | Divers | Profil 2, RGPD 1, déconnexion puis reconnexion 1 |

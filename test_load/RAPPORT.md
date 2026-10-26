@@ -125,6 +125,11 @@ Avec un seul processus, le serveur plafonne à **environ 14 requêtes/s**. Au-de
 > Note : les résultats ci-dessus datent de la première version des scripts. Elle utilisait des répartitions uniformes, 1 à 3 s de pause et des fiches limitées aux 20 premiers intervenants. Les scripts actuels suivent les hypothèses de `HYPOTHESES.md`, donc les nouveaux chiffres ne seront pas directement comparables.
 
 > ⚠️ Les scripts `seed_*.py` écrivent dans la vraie base (`instance/database.db`). Faites une copie du projet, ou sauvegardez la base avant de les lancer.
+>
+> ⚠️ La base est en mode WAL : elle est accompagnée de `database.db-wal` et `database.db-shm`. Pour restaurer une sauvegarde, **arrêtez d'abord le serveur**, puis supprimez ces deux fichiers en même temps que vous remplacez `database.db`. Un ancien fichier `-wal` appliqué à une autre base peut la corrompre.
+> ```bash
+> rm -f instance/database.db-wal instance/database.db-shm && cp instance/database.db.bak instance/database.db
+> ```
 
 Toutes les commandes se lancent depuis la racine du projet.
 

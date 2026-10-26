@@ -118,63 +118,12 @@
                 <th>Actions</th>
             </tr>
         </thead>
-        <tbody>
-            {% for i in intervenants %}
-
-                {% set liste_data = [] %}
-                {% for c in i.competences %}
-                    {% set _ = liste_data.append(c.competence.id ~ '-' ~ c.niveau_competence) %}
-                {% endfor %}
-
-                <tr class="intervenant-row"
-                    data-statut="{{ i.statut|lower|trim }}"
-                    data-skills="{{ liste_data | join(' ') }}">
-
-                    <td><a href="{{ url_for('intervenant_profile', intervenant_id=i.id) }}" class="text-decoration-none">{{ i.nom }} {{ i.prenom }}</td>
-
-                    <td class="align-middle">{{ i.email }}</td>
-
-                    <td class="align-middle">
-                        <span class="badge bg-info text-white">{{ i.statut }}</span>
-                    </td>
-
-                    <td class="align-middle">
-                        {% for c in i.competences %}
-                            <div class="text-muted small" style="line-height: 1.4;">
-                                {{ c.competence.name }} ({{ c.niveau_competence }}/10)
-                            </div>
-                        {% endfor %}
-                    </td>
-
-                    <td class="align-middle">{{ i.documents|length }}</td>
-
-                    <td class="align-middle text-end">
-                        <div class="btn-group" role="group">
-                            <a href="{{ url_for('edit_intervenant', intervenant_id=i.id) }}" class="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1">
-                                <i class="fas fa-pencil-alt"></i> Modifier
-                            </a>
-                            <form action="{{ url_for('delete_intervenant', intervenant_id=i.id) }}" method="POST" onsubmit="return confirm('Êtes-vous sûr ?');" style="display: inline;">
-                                <button type="submit" class="btn btn-sm btn-outline-danger ms-1">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </form>
-                        </div>
-                    </td>
-                </tr>
-            {% else %}
-                <tr>
-                    <td colspan="6" class="text-center py-4">Aucun intervenant enregistré.</td>
-                </tr>
-            {% endfor %}
-
-            <tr id="msg-aucun" style="display:none;">
-                <td colspan="6" class="text-center py-4 text-muted font-italic">
-                    Aucun résultat ne correspond à vos filtres.
-                </td>
-            </tr>
+        <tbody id="lignes">
+            {% include "_lignes_intervenants.html" %}
         </tbody>
     </table>
 </div>
+<div id="pagination">{% include "_pagination.html" %}</div>
 
     <script>
 document.addEventListener('DOMContentLoaded', function() {
@@ -182,9 +131,25 @@ document.addEventListener('DOMContentLoaded', function() {
     const containerFilters = document.getElementById('active-filters');
     const btnShowMenu = document.getElementById('btn-show-menu');
     const menuTypes = document.getElementById('menu-types');
-    const msgAucun = document.getElementById('msg-aucun');
-    const rows = document.querySelectorAll('.intervenant-row');
-    const removeAccents = str => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    // Les filtres sont appliqu\u00e9s c\u00f4t\u00e9 serveur : seule la page courante est dans le navigateur
+    const filtrer = listePaginee(function() {
+        const params = new URLSearchParams();
+        document.querySelectorAll('.filter-row').forEach(row => {
+            const type = row.getAttribute('data-filter-type');
+            if (type === 'statut') {
+                const coches = row.querySelectorAll('.custom-multiselect input[type="checkbox"]:checked');
+                params.set('statuts', Array.from(coches).map(cb => cb.value).join(','));
+            }
+            if (type === 'competence') {
+                row.querySelectorAll('.comp-criteria-row').forEach(critere => {
+                    const idCompetence = critere.querySelector('.input-comp-id').value;
+                    const niveau = parseInt(critere.querySelector('.input-comp-level').value) || 0;
+                    if (idCompetence !== '') params.append('comp', idCompetence + ':' + niveau);
+                });
+            }
+        });
+        return params;
+    });
 
     btnShowMenu.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -346,58 +311,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function applyFilters() {
-        const activeRows = document.querySelectorAll('.filter-row');
-        let visibleCount = 0;
-
-        rows.forEach(tr => {
-            let isVisible = true;
-            activeRows.forEach(row => {
-                const type = row.getAttribute('data-filter-type');
-
-                if (type === 'statut') {
-                    const dropdown = row.querySelector('.custom-multiselect');
-                    const checkedBoxes = dropdown.querySelectorAll('input[type="checkbox"]:checked');
-                    const statusAutorises = Array.from(checkedBoxes).map(cb => removeAccents(cb.value.toLowerCase()));
-
-                    const valRow = removeAccents((tr.getAttribute('data-statut') || "").toLowerCase());
-
-                    if (statusAutorises.length === 0) {
-                        isVisible = false;
-                    }
-                    else if (!statusAutorises.includes(valRow)) {
-                        isVisible = false;
-                    }
-                }
-                if (type === 'competence') {
-                    const criteriaRows = row.querySelectorAll('.comp-criteria-row');
-                    const skillsStr = tr.getAttribute('data-skills');
-
-                    const matchAllCriteria = Array.from(criteriaRows).every(critRow => {
-                        const rawId = critRow.querySelector('.input-comp-id').value;
-                        if (rawId === "") return true;
-                        if (!skillsStr) return false;
-
-                        const skillsArr = skillsStr.split(' ');
-                        const idDemande = parseInt(rawId);
-                        const nivDemande = parseInt(critRow.querySelector('.input-comp-level').value) || 0;
-
-                        return skillsArr.some(s => {
-                            const parts = s.split('-');
-                            return parseInt(parts[0]) === idDemande && parseInt(parts[1]) >= nivDemande;
-                        });
-                    });
-
-                    if (!matchAllCriteria) isVisible = false;
-                }
-            });
-
-            tr.style.display = isVisible ? '' : 'none';
-            if (isVisible) visibleCount++;
-        });
-
-        if(msgAucun) {
-            msgAucun.style.display = (visibleCount === 0) ? 'table-row' : 'none';
-        }
+        filtrer();
     }
 });
 </script>

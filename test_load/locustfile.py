@@ -157,6 +157,17 @@ class Utilisateur(Connecte):
     def clients(self):
         self.client.get("/client")
 
+    @task(6)
+    def parcourir_liste(self):
+        # Page suivante ou filtre dans une liste paginée (requête partielle envoyée par le JavaScript)
+        liste, filtres = random.choice([
+            ("/intervenant", {"statuts": random.choice(["FISE", "FISA,FISEA", "FISE,FISA,FISEA"])}),
+            ("/projets", {"client": random.choice(NOMS_FILTRES["client"])}),
+            ("/client", {"Ville": "nancy"}),
+        ])
+        params = {"partiel": 1, "page": random.randint(2, 4)} if random.random() < 0.5 else {"partiel": 1, "page": 1, **filtres}
+        self.client.get(liste, params=params, name=f"{liste} (page ou filtre)")
+
     @task(2)
     def profil(self):
         self.client.get("/profile")
