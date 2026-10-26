@@ -1,7 +1,9 @@
 import csv
 import io
+import math
 import os
-from datetime import datetime
+from contextlib import contextmanager
+from datetime import date, datetime
 from io import TextIOWrapper
 
 from flask import (
@@ -19,7 +21,7 @@ from flask import (
 from flask_login import LoginManager, current_user
 from flask_migrate import Migrate
 from jinja2 import TemplateNotFound
-from sqlalchemy import bindparam, column, event, func, select, text
+from sqlalchemy import bindparam, column, event, func, literal_column, select, text, union_all
 from sqlalchemy.orm import selectinload
 
 from auth import auth
@@ -108,7 +110,30 @@ MODELES_DISPONIBLES = {
     "document": Document,
 }
 
-with app.app_context():
+try:
+    import fcntl
+except ImportError:  # Windows : pas de gunicorn, un seul processus démarre
+    fcntl = None
+
+
+@contextmanager
+def un_seul_processus_a_la_fois():
+    """Verrou pour la préparation de la base au démarrage.
+
+    gunicorn lance ses workers en même temps : sans verrou, ils créent les mêmes index ou rejouent les mêmes
+    migrations ensemble, et l'un d'eux plante (« index already exists »). Avec, le premier prépare la base
+    et les suivants, en attendant leur tour, trouvent tout déjà fait.
+    """
+    if fcntl is None:
+        yield
+        return
+    os.makedirs(app.instance_path, exist_ok=True)
+    with open(os.path.join(app.instance_path, "demarrage.lock"), "w") as verrou:
+        fcntl.flock(verrou, fcntl.LOCK_EX)  # libéré à la fermeture du fichier
+        yield
+
+
+with un_seul_processus_a_la_fois(), app.app_context():
     db.create_all()
     # create_all() ne crée les index qu'avec les nouvelles tables : on ajoute ceux qui manquent aux tables existantes.
     # On compare les noms nous-mêmes : checkfirst=True ne reconnaît pas les index sur une expression (upper(trim(...)))
@@ -227,35 +252,109 @@ def ids_par_nom(modele, texte):
 
 TACHES_PAR_COLONNE = 10
 
+# Filtres du kanban : modèle cherché par son nom, colonne de la tâche filtrée, passage des identifiants trouvés à cette colonne
+FILTRES_TACHES = {
+    "client": (Client, Tache.projet_id, lambda ids: select(Projet.id).where(Projet.client_id.in_(ids))),
+    "projet": (Projet, Tache.projet_id, lambda ids: ids),
+    "intervenant": (Intervenant, Tache.intervenant_id, lambda ids: ids),
+}
+# Coût d'une ligne lue en parcourant une colonne, divisé par celui d'une tâche ramassée puis triée en partant des noms.
+# Mesuré par test_load/seuil_strategie.py : 0,53 sur la base ×10. Il ne dépend pas de la taille de la base, et
+# la règle qui en découle ne s'est jamais trompée de plus de 0,6 ms sur les bases national, ×10 et ×100.
+RAPPORT_DE_COUT = 0.5
 
-def taches_filtrees(statut, client="", projet="", intervenant="", offset=0):
-    """Tâches d'une colonne du kanban, filtrées en SQL, par paquets de TACHES_PAR_COLONNE.
 
-    Renvoie (taches, plus) : plus vaut True s'il reste des tâches après ce paquet.
+def sans_index(colonne):
+    """La colonne précédée d'un + : même valeur, mais SQLite ne peut plus utiliser d'index sur elle."""
+    colonne = colonne.expression  # Tache.status -> taches.status
+    return literal_column(f"+{colonne.table.name}.{colonne.name}")
+
+
+def seuil_peu_de_taches(taille_colonne):
+    """Nombre de tâches candidates au-delà duquel parcourir la colonne devient plus rapide que partir des noms.
+
+    Partir des noms coûte c (les c tâches candidates, ramassées puis triées). Parcourir une colonne de N tâches
+    jusqu'à en trouver 11 lit environ 11 × N / c lignes. Les deux coûts s'égalisent pour c = √(11 × N × rapport) :
+    le seuil grandit avec la racine de la taille de la colonne (~2 400 pour le million de tâches « done » du ×10).
     """
-    query = Tache.query.filter_by(status=statut).options(
+    return int(math.sqrt((TACHES_PAR_COLONNE + 1) * taille_colonne * RAPPORT_DE_COUT))
+
+
+def colonnes_ou_peu_de_taches(statuts, ids, colonne, vers_colonne):
+    """Colonnes où ce filtre trouve peu de noms et de tâches (au plus le seuil de la colonne).
+
+    On arrête de compter au-delà du seuil : quelques millisecondes au plus, même pour une recherche très large.
+    """
+    tailles = dict(db.session.execute(
+        select(Compteur.nom, Compteur.valeur).where(Compteur.nom.in_([f"taches:{s}" for s in statuts]))
+    ).all())
+    seuils = {statut: seuil_peu_de_taches(tailles.get(f"taches:{statut}", 0)) for statut in statuts}
+    premiers_noms = select(ids.subquery()).limit(max(seuils.values()) + 1)
+    requetes = [premiers_noms] + [
+        select(Tache.id)
+        .where(sans_index(Tache.status) == statut, colonne.in_(vers_colonne(premiers_noms)))
+        .limit(seuils[statut] + 1)
+        for statut in statuts
+    ]
+    noms, *taches = db.session.execute(
+        select(*[select(func.count()).select_from(q.subquery()).scalar_subquery() for q in requetes])
+    ).one()
+    return {statut for statut, nombre in zip(statuts, taches) if max(noms, nombre) <= seuils[statut]}
+
+
+STATUTS = ("todo", "doing", "done")
+
+
+def colonnes_kanban(statuts=STATUTS, client="", projet="", intervenant="", offset=0):
+    """Colonnes du kanban, filtrées en SQL, par paquets de TACHES_PAR_COLONNE : {statut: (taches, plus)}.
+
+    plus vaut True s'il reste des tâches après ce paquet. Toutes les colonnes demandées sont lues en une requête
+    (puis 3 pour les projets, clients et intervenants des cartes), au lieu d'une série de requêtes par colonne.
+    """
+    # Recherche insensible à la casse et aux accents : on trouve d'abord les clients / projets / intervenants
+    # correspondants (index de recherche), puis leurs tâches
+    filtres = []
+    for nom, texte in (("client", client), ("projet", projet), ("intervenant", intervenant)):
+        if texte.strip():
+            modele, colonne, vers_colonne = FILTRES_TACHES[nom]
+            filtres.append((ids_par_nom(modele, texte), colonne, vers_colonne))
+    # SQLite ne sait pas combien de tâches un nom va retenir, et choisit toujours de parcourir la colonne par échéance :
+    # très lent pour un nom rare (tout le million de tâches terminées est lu). On compte donc d'abord :
+    # - peu de tâches : on part du nom rare (index intervenant / projet), puis on trie ces quelques tâches ;
+    # - beaucoup : on parcourt la colonne par échéance, les 11 premières sont vite trouvées.
+    # Décision prise colonne par colonne : un intervenant peut avoir 3 tâches « en cours » et 2 000 « terminées ».
+    peu_de_taches = [colonnes_ou_peu_de_taches(statuts, *filtre) for filtre in filtres]
+    colonnes = []
+    for statut in statuts:
+        rare = next((filtre for filtre, peu in zip(filtres, peu_de_taches) if statut in peu), None)
+        colonne_sql = select(Tache.id).where((sans_index(Tache.status) if rare else Tache.status) == statut)
+        for filtre in filtres:
+            ids, colonne, vers_colonne = filtre
+            if rare and filtre is not rare:
+                colonne = sans_index(colonne)  # SQLite doit partir du filtre rare, pas d'un autre
+            colonne_sql = colonne_sql.where(colonne.in_(vers_colonne(ids)))
+        # Une tâche de plus que nécessaire pour savoir s'il faut afficher le bouton « Afficher plus »
+        colonnes.append(select(
+            colonne_sql.order_by(Tache.end_date.asc().nulls_last(), Tache.id.asc())
+            .offset(offset)
+            .limit(TACHES_PAR_COLONNE + 1)
+            .subquery()
+        ))
+    ids_taches = db.session.scalars(union_all(*colonnes) if len(colonnes) > 1 else colonnes[0]).all()
+    taches = Tache.query.options(
         # Charge projets, clients et intervenants des cartes en 3 requêtes au lieu d'une par carte
         selectinload(Tache.projet).selectinload(Projet.client),
         selectinload(Tache.intervenant),
-    )
-    # Recherche insensible à la casse et aux accents : on trouve d'abord les clients / projets / intervenants
-    # correspondants (index de recherche), puis leurs tâches
-    if client.strip():
-        projets_du_client = select(Projet.id).where(Projet.client_id.in_(ids_par_nom(Client, client)))
-        query = query.filter(Tache.projet_id.in_(projets_du_client))
-    if projet.strip():
-        query = query.filter(Tache.projet_id.in_(ids_par_nom(Projet, projet)))
-    if intervenant.strip():
-        query = query.filter(Tache.intervenant_id.in_(ids_par_nom(Intervenant, intervenant)))
-    # Une tâche de plus que nécessaire pour savoir s'il faut afficher le bouton « Afficher plus »
-    taches = (
-        # Échéance la plus proche en premier, tâches sans échéance à la fin
-        query.order_by(Tache.end_date.asc().nulls_last(), Tache.id.asc())
-        .offset(offset)
-        .limit(TACHES_PAR_COLONNE + 1)
-        .all()
-    )
-    return taches[:TACHES_PAR_COLONNE], len(taches) > TACHES_PAR_COLONNE
+    ).filter(Tache.id.in_(ids_taches)).all()
+    # Échéance la plus proche en premier, tâches sans échéance à la fin (même ordre que dans chaque colonne SQL)
+    taches.sort(key=lambda t: (t.end_date is None, t.end_date or date.min, t.id))
+    par_statut = {statut: [] for statut in statuts}
+    for tache in taches:
+        par_statut[tache.status].append(tache)
+    return {
+        statut: (liste[:TACHES_PAR_COLONNE], len(liste) > TACHES_PAR_COLONNE)
+        for statut, liste in par_statut.items()
+    }
 
 
 @app.route("/")
@@ -273,9 +372,7 @@ def home():
         return render_template(
             "dashboard.html",
             stats=stats,
-            taches_par_statut={
-                statut: taches_filtrees(statut) for statut in ("todo", "doing", "done")
-            },
+            taches_par_statut=colonnes_kanban(),
         )
     return render_template("login.html")
 
@@ -311,16 +408,18 @@ def suggestions(modele):
 @app.route("/taches")
 @auth_role("member")
 def lister_taches():
-    """Fragment HTML d'une colonne du kanban, pour les filtres et le bouton « Afficher plus »."""
-    offset = request.args.get("offset", 0, type=int)
-    taches, plus = taches_filtrees(
-        request.args.get("statut", "todo"),
-        request.args.get("client", ""),
-        request.args.get("projet", ""),
-        request.args.get("intervenant", ""),
-        offset,
-    )
-    return render_template("_taches.html", taches=taches, plus=plus, offset=offset)
+    """Colonnes du kanban filtrées : les 3 d'un coup pour les filtres (JSON {statut: HTML}),
+    ou une seule avec ?statut= pour le bouton « Afficher plus » (fragment HTML)."""
+    filtres = {nom: request.args.get(nom, "") for nom in FILTRES_TACHES}
+    statut = request.args.get("statut")
+    if statut:
+        offset = request.args.get("offset", 0, type=int)
+        taches, plus = colonnes_kanban([statut], offset=offset, **filtres)[statut]
+        return render_template("_taches.html", taches=taches, plus=plus, offset=offset)
+    return jsonify({
+        statut: render_template("_taches.html", taches=taches, plus=plus, offset=0)
+        for statut, (taches, plus) in colonnes_kanban(**filtres).items()
+    })
 
 
 @app.route("/task/update", methods=["POST"])

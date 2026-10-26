@@ -1,20 +1,29 @@
 # Hypothèses des tests de charge
 
-L'application n'a pas de données de production. Les volumes ci-dessous sont donc des **estimations**, posées pour pouvoir les discuter et les corriger. Le but est de trouver les bottlenecks à des échelles croissantes, jusqu'à celle d'une entreprise nationale.
+L'application n'a pas de données de production. Les volumes ci-dessous sont donc des **estimations**, appuyées sur des chiffres publics, et posées pour pouvoir les discuter et les corriger.
+
+## Les deux cibles
+
+| | **Cible A** | **Cible B** |
+|---|---|---|
+| Ce qu'elle représente | Toutes les Junior-Entreprises de France (CNJE) réunies sur une seule plateforme | Une grande entreprise de services numériques, à l'échelle de Capgemini |
+| Profil de données | `national` | `national_x10` |
+| Statut | ✅ Atteinte (voir plus bas) | 🎯 En cours |
+
+Repères réels (ordres de grandeur, 2015 à 2025) : la CNJE compte environ 200 Junior-Entreprises, 15 000 à 19 000 étudiants consultants, 2 500 à 2 800 administrateurs et 2 900 à 3 500 missions par an. Capgemini compte environ 35 000 collaborateurs en France et 355 000 dans le monde.
 
 ## Objectifs de performance
 
-Une configuration **réussit** si, au nombre d'utilisateurs ciblé et pendant toute la durée du test :
+Une configuration **réussit** si, au nombre d'utilisateurs ciblé et pendant toute la durée du test (seuils de `criteres.py`) :
 
 | Indicateur | Objectif |
 |---|---|
-| p95 des pages et fiches | < 500 ms |
-| p95 du login | < 1 s |
-| p95 de `/matching` | < 3 s |
-| Erreurs | < 0,1 % |
+| p95, toutes routes | < 500 ms |
+| p99, toutes routes | < 1 s |
+| Erreurs | < 1 % |
 | Débit (req/s) | Suit le nombre d'utilisateurs, sans plafonner |
 
-Une page qui respecte déjà son objectif n'a pas besoin d'être optimisée.
+Seule exception : `/matching`, avec p95 < 3 s et p99 < 5 s. Une page qui respecte déjà son objectif n'a pas besoin d'être optimisée.
 
 ## Profils de données (`seed_volume.py`)
 
@@ -23,7 +32,11 @@ Une page qui respecte déjà son objectif n'a pas besoin d'être optimisée.
 | `demo` | 20 | 3 | 20 | 10 | 8 | Données de `init_bdd.sql` |
 | `ecole` | 500 | 200 | 300 | 30 | ~2 000 | Junior-entreprise d'une école, quelques années d'historique |
 | `regional` | 5 000 | 2 000 | 1 500 | 100 | ~20 000 | Cabinet régional, 3 ans d'historique |
-| `national` | 20 000 | 15 000 | 5 000 | 200 | ~150 000 | Entreprise nationale, ~5 000 projets/an sur 3 ans |
+| `national` | 20 000 | 15 000 | 5 000 | 200 | ~150 000 | **Cible A** : tout le mouvement CNJE, 4 à 5 ans d'historique |
+| `national_x10` | 200 000 | 150 000 | 50 000 | 2 000 | ~1,5 million | **Cible B** : grande ESN |
+| `national_x100` | 2 000 000 | 1 500 000 | 500 000 | 20 000 | ~15 millions | Test de résistance (échelle d'une plateforme mondiale comme Upwork), pas une cible |
+
+Création : `bash test_load/preparer_base.sh <profil>`, serveur arrêté (environ 4 s pour `national`, 28 s pour ×10, 5 min pour ×100).
 
 Les répartitions sont volontairement inégales, comme dans la réalité. Ce sont souvent ces cas extrêmes qui révèlent les lenteurs :
 
@@ -37,22 +50,36 @@ Les répartitions sont volontairement inégales, comme dans la réalité. Ce son
 | Intervenants par projet | 1 à 5 |
 | Tâches par projet | 0 à 20, 70 % terminées |
 
-## Utilisateurs simultanés (loi de Little)
+## Utilisateurs
 
-> simultanés = arrivées par seconde × durée d'une session
+Seul le **staff** a un compte : les intervenants sont des fiches, ils ne se connectent pas.
 
-Exemple pour le profil `national` :
-- **Comptes staff :** 2 000 (`seed_users.py 2000`).
-- **Actifs par jour :** environ 1 000. On suppose que 30 % d'entre eux se connectent pendant l'heure de pointe, soit environ 300 sessions par heure.
-- **Durée d'une session :** 20 min.
-- **Simultanés en moyenne pendant l'heure de pointe :** 300 / 3 600 × 1 200 ≈ **100**.
-- **Cible de test, avec une marge ×3 :** **300 utilisateurs simultanés**.
+| Étape | Cible A (`national`) | Cible B (×10) | Hypothèse |
+|---|---|---|---|
+| **Comptes** | ~3 000 | ~25 000 | A : les ~2 800 administrateurs de JE, plus quelques responsables. B : 10 à 15 % des effectifs (commerciaux, chefs de projet, RH, managers) |
+| **Actifs par jour** | ~1 000 | ~12 500 | A : étudiants à temps partiel, environ 1/3 par jour. B : professionnels à plein temps, environ 1/2 par jour |
+| **Sessions à l'heure de pointe** | ~250 | ~3 125 | 25 % des actifs du jour se connectent pendant cette heure |
+| **Simultanés au pic** | ~85 | ~1 050 | Loi de Little : sessions par heure × durée d'une session (20 min) |
+| **Objectif de test (marge ×3)** | **~250 simultanés** | **~3 000 simultanés** | |
+| **req/s à tenir** | **~25** | **~300** | Une action toutes les 10 s environ (voir « Comportement ») |
+| dont écritures | ~4 par seconde | ~45 par seconde | Environ 15 % des actions |
 
-| Profil | Comptes | Cible d'utilisateurs simultanés |
-|---|---|---|
-| `ecole` | 50 | 10 |
-| `regional` | 500 | 75 |
-| `national` | 2 000 | 300 |
+> Loi de Little : simultanés = arrivées par seconde × durée d'une session
+
+**Hypothèse la plus sensible :** le temps entre deux actions. Un vrai utilisateur lit et tape, souvent 20 à 30 s plutôt que 10. Avec 30 s, les req/s à tenir sont divisés par 3 : 10 s est donc un choix **prudent**.
+
+**Non inclus :** le pic du matin (tout le monde se connecte vers 9 h). Pour la cible B, ce serait plusieurs dizaines de logins par seconde, et le login est coûteux (scrypt).
+
+Comptes de test à créer (`preparer_base.sh` le fait) : 2 000 pour `national`, 20 000 pour ×10.
+
+### Où en est-on (gunicorn, 2 threads par processus, Mac M4)
+
+| | Débit maximal mesuré | Objectif | |
+|---|---|---|---|
+| Cible A | ~300 req/s (1 processus) | 25 req/s | ✅ Environ 12 fois l'objectif |
+| Cible B | 170 à 180 req/s (1 processus), 365 à 376 req/s (4 processus) | 300 req/s | ✅ Avec 4 processus (voir `RAPPORT_CIBLE_B.md`) |
+
+Ces débits maximaux sont des estimations rapides (8 utilisateurs sans pause par processus), à valider par des tests réels avec `capacite.py`.
 
 ## Comportement (`locustfile.py`)
 

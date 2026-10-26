@@ -143,8 +143,8 @@ class Utilisateur(Connecte):
     def filtrer_taches(self):
         filtre = random.choice(list(NOMS_FILTRES))
         texte = random.choice(NOMS_FILTRES[filtre])
-        statut = random.choice(["todo", "doing", "done"])
-        self.client.get("/taches", params={"statut": statut, "offset": 0, filtre: texte}, name="/taches (filtre)")
+        # Comme le navigateur : une requête renvoie les 3 colonnes filtrées
+        self.client.get("/taches", params={filtre: texte}, name="/taches (filtre)")
 
     @task(4)
     def afficher_plus_taches(self):

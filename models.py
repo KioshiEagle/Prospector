@@ -114,7 +114,13 @@ class Document(db.Model):
 class Tache(db.Model):
     __tablename__ = 'taches'
     # Colonnes du kanban : « les tâches d'un statut, échéance la plus proche d'abord » et le nombre par statut
-    __table_args__ = (db.Index('ix_taches_status_end_date', 'status', 'end_date'),)
+    # Filtres du kanban sur un nom rare : « les tâches de cet intervenant / ce projet dans ce statut », déjà triées
+    # (servent aussi à retrouver les tâches d'un intervenant ou d'un projet qu'on supprime)
+    __table_args__ = (
+        db.Index('ix_taches_status_end_date', 'status', 'end_date'),
+        db.Index('ix_taches_intervenant_status_end_date', 'intervenant_id', 'status', 'end_date'),
+        db.Index('ix_taches_projet_status_end_date', 'projet_id', 'status', 'end_date'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100),nullable=False)

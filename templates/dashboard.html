@@ -292,8 +292,8 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Les filtres sont appliqués côté serveur : seules les 10 premières tâches de chaque colonne sont dans la page
-    function parametres(statut, offset) {
-        const params = new URLSearchParams({statut: statut, offset: offset});
+    function parametres(colonne) {
+        const params = new URLSearchParams(colonne || {});
         document.querySelectorAll('.filter-row').forEach(filter => {
             const valeur = filter.querySelector('input').value.trim();
             if (valeur) params.set(filter.dataset.filterType, valeur);
@@ -302,7 +302,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function chargerColonne(statut, offset) {
-        return fetch('/taches?' + parametres(statut, offset)).then(r => r.text());
+        return fetch('/taches?' + parametres({statut: statut, offset: offset})).then(r => r.text());
     }
 
     let attenteFiltre;
@@ -312,12 +312,11 @@ document.addEventListener('DOMContentLoaded', function() {
         // On attend que la saisie se calme avant d'interroger le serveur (pas une requête par touche)
         attenteFiltre = setTimeout(() => {
             const numero = ++derniereRecherche;
-            colonnes.forEach(statut => {
-                chargerColonne(statut, 0).then(html => {
-                    // Les réponses peuvent arriver dans le désordre : on ignore celles d'une recherche dépassée
-                    if (numero !== derniereRecherche) return;
-                    document.getElementById(statut).innerHTML = html;
-                });
+            // Une seule requête pour les 3 colonnes : {statut: HTML}
+            fetch('/taches?' + parametres()).then(r => r.json()).then(html => {
+                // Les réponses peuvent arriver dans le désordre : on ignore celles d'une recherche dépassée
+                if (numero !== derniereRecherche) return;
+                colonnes.forEach(statut => { document.getElementById(statut).innerHTML = html[statut]; });
             });
         }, 300);
     }
