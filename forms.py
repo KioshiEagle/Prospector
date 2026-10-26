@@ -3,7 +3,7 @@ from wtforms import SelectMultipleField,FieldList, FormField, StringField, Submi
 from wtforms.validators import DataRequired, Email, Length, Optional, NumberRange, ValidationError
 from flask_wtf.file import FileField, FileRequired, FileAllowed
 from sqlalchemy.orm import class_mapper
-from sqlalchemy import String, Integer
+from sqlalchemy import Integer, String, select
 
 from extensions import db
 
@@ -20,6 +20,14 @@ class ClientForm(FlaskForm):
     website = StringField("Site de l'entreprise",validators=[DataRequired()])
     activity_sector = StringField("Domain d'activité",validators=[DataRequired()])
     submit = SubmitField("Submit")
+
+
+def liste_des_competences():
+    """[(id, nom)] de toutes les compétences, en colonnes seules (2 000 au ×10 : inutile d'en faire des objets).
+
+    Sert à valider le choix et à envoyer la liste UNE fois dans la page (JSON) : le navigateur remplit les menus.
+    """
+    return [tuple(ligne) for ligne in db.session.execute(select(Competence.id, Competence.name).order_by(Competence.id))]
 
 
 class IntervenantCompetenceForm(Form):
@@ -64,7 +72,7 @@ class IntervenantForm(FlaskForm):
         super(IntervenantForm, self).__init__(*args, **kwargs)
         
         try:
-            choix_competences = [(c.id, c.name) for c in db.session.query(Competence).all()]
+            choix_competences = liste_des_competences()
             choix_portfolios = [(p.id, p.name) for p in db.session.query(Portfolio).all()]
             choix_documents = [(d.id, d.name) for d in db.session.query(Document).all()]
         except Exception:
@@ -73,6 +81,7 @@ class IntervenantForm(FlaskForm):
             choix_documents = []
             
         self.all_competences = choix_competences
+        self.noms_competences = dict(choix_competences)
         self.all_portfolios = choix_portfolios
         self.all_documents = choix_documents
 
@@ -135,10 +144,11 @@ class ProjetForm(FlaskForm):
         super(ProjetForm, self).__init__(*args, **kwargs)
         self.status.choices = ["A venir","En cours","Terminé"]
         try:
-            choix_competences = [(c.id, c.name) for c in db.session.query(Competence).all()]
+            choix_competences = liste_des_competences()
         except Exception:
             choix_competences = []
         self.all_competences = choix_competences
+        self.noms_competences = dict(choix_competences)
         for subform in self.competences:
             subform.competence_id.choices = choix_competences
 

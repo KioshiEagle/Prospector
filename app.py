@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import math
 import os
 from contextlib import contextmanager
@@ -201,6 +202,23 @@ with un_seul_processus_a_la_fois(), app.app_context():
                 INSERT INTO {fts}(rowid, recherche) VALUES (new.id, new.recherche); END""")
             migration_terminee(fts)
 
+        # Index des noms affichés, remplacés par l'index sur « recherche » (suggestions triées sans tenir compte des accents)
+        if migration_a_faire("suppression_index_noms_affiches"):
+            for index in ("ix_intervenants_nom_affiche", "ix_projets_name", "ix_clients_company_name"):
+                cx.exec_driver_sql(f"DROP INDEX IF EXISTS {index}")
+            migration_terminee("suppression_index_noms_affiches")
+
+        # Filtres ville et secteur de la liste des clients : colonnes sans accents (tenues à jour par models.py)
+        if migration_a_faire("clients_filtres"):
+            colonnes = [c[1] for c in cx.exec_driver_sql("PRAGMA table_info(clients)")]
+            for colonne in ("ville_recherche", "secteur_recherche"):
+                if colonne not in colonnes:
+                    cx.exec_driver_sql(f"ALTER TABLE clients ADD COLUMN {colonne} TEXT")
+            cx.exec_driver_sql(
+                "UPDATE clients SET ville_recherche = sans_accents(city), secteur_recherche = sans_accents(activity_sector)"
+            )
+            migration_terminee("clients_filtres")
+
         # Compteurs (table « compteurs ») : +1 / -1 à chaque insertion / suppression, par des déclencheurs SQL
         if migration_a_faire("compteurs"):
             for table in ("clients", "projets", "intervenants"):
@@ -250,6 +268,23 @@ def ids_par_nom(modele, texte):
     return select(modele.id).where(modele.recherche.contains(texte, autoescape=True))
 
 
+def noms_trouves(modele, texte, limite):
+    """Identifiants des noms qui contiennent le texte : la liste s'il y en a au plus `limite`, sinon None.
+
+    Sur de vrais noms, la recherche plein texte coûte jusqu'à ~15 ms (une longue phrase croise beaucoup de trigrammes
+    courants : « ion », « de »...). On ne la lance donc qu'une fois par requête, et on réutilise la liste ensuite.
+    """
+    ids = db.session.scalars(select(ids_par_nom(modele, texte).subquery()).limit(limite + 1)).all()
+    return ids if len(ids) <= limite else None
+
+
+def liste_sql(ids):
+    """Liste d'identifiants utilisable dans une requête (IN), passée en un seul paramètre JSON quelle que soit sa taille."""
+    return text("SELECT value FROM json_each(:ids)").bindparams(
+        bindparam("ids", json.dumps(ids), unique=True)
+    ).columns(column("value"))
+
+
 TACHES_PAR_COLONNE = 10
 
 # Filtres du kanban : modèle cherché par son nom, colonne de la tâche filtrée, passage des identifiants trouvés à cette colonne
@@ -261,7 +296,17 @@ FILTRES_TACHES = {
 # Coût d'une ligne lue en parcourant une colonne, divisé par celui d'une tâche ramassée puis triée en partant des noms.
 # Mesuré par test_load/seuil_strategie.py : 0,53 sur la base ×10. Il ne dépend pas de la taille de la base, et
 # la règle qui en découle ne s'est jamais trompée de plus de 0,6 ms sur les bases national, ×10 et ×100.
-RAPPORT_DE_COUT = 0.5
+RAPPORT_DE_COUT_KANBAN = 0.5
+
+
+def seuil_strategie(taille, lignes_voulues, rapport):
+    """Nombre de résultats au-delà duquel parcourir dans l'ordre devient plus rapide que trouver puis trier.
+
+    Trouver puis trier coûte c (les c résultats, ramassés puis triés). Parcourir N lignes dans l'ordre jusqu'à en
+    trouver k lit environ k × N / c lignes. Les deux coûts s'égalisent pour c = √(k × N × rapport) : le seuil
+    grandit avec la racine de la taille de la table.
+    """
+    return int(math.sqrt(lignes_voulues * taille * rapport))
 
 
 def sans_index(colonne):
@@ -271,35 +316,30 @@ def sans_index(colonne):
 
 
 def seuil_peu_de_taches(taille_colonne):
-    """Nombre de tâches candidates au-delà duquel parcourir la colonne devient plus rapide que partir des noms.
-
-    Partir des noms coûte c (les c tâches candidates, ramassées puis triées). Parcourir une colonne de N tâches
-    jusqu'à en trouver 11 lit environ 11 × N / c lignes. Les deux coûts s'égalisent pour c = √(11 × N × rapport) :
-    le seuil grandit avec la racine de la taille de la colonne (~2 400 pour le million de tâches « done » du ×10).
-    """
-    return int(math.sqrt((TACHES_PAR_COLONNE + 1) * taille_colonne * RAPPORT_DE_COUT))
+    """Seuil des filtres du kanban (~2 400 pour le million de tâches « done » du ×10)."""
+    return seuil_strategie(taille_colonne, TACHES_PAR_COLONNE + 1, RAPPORT_DE_COUT_KANBAN)
 
 
-def colonnes_ou_peu_de_taches(statuts, ids, colonne, vers_colonne):
+def colonnes_ou_peu_de_taches(seuils, ids, colonne, vers_colonne, nombre_de_noms):
     """Colonnes où ce filtre trouve peu de noms et de tâches (au plus le seuil de la colonne).
 
     On arrête de compter au-delà du seuil : quelques millisecondes au plus, même pour une recherche très large.
     """
-    tailles = dict(db.session.execute(
-        select(Compteur.nom, Compteur.valeur).where(Compteur.nom.in_([f"taches:{s}" for s in statuts]))
-    ).all())
-    seuils = {statut: seuil_peu_de_taches(tailles.get(f"taches:{statut}", 0)) for statut in statuts}
-    premiers_noms = select(ids.subquery()).limit(max(seuils.values()) + 1)
-    requetes = [premiers_noms] + [
-        select(Tache.id)
-        .where(sans_index(Tache.status) == statut, colonne.in_(vers_colonne(premiers_noms)))
-        .limit(seuils[statut] + 1)
+    if nombre_de_noms is None:  # trop de noms pour toutes les colonnes : pas la peine de compter leurs tâches
+        return set()
+    statuts = [statut for statut, seuil in seuils.items() if nombre_de_noms <= seuil]
+    if not statuts:
+        return set()
+    nombres = db.session.execute(select(*[
+        select(func.count()).select_from(
+            select(Tache.id)
+            .where(sans_index(Tache.status) == statut, colonne.in_(vers_colonne(ids)))
+            .limit(seuils[statut] + 1)
+            .subquery()
+        ).scalar_subquery()
         for statut in statuts
-    ]
-    noms, *taches = db.session.execute(
-        select(*[select(func.count()).select_from(q.subquery()).scalar_subquery() for q in requetes])
-    ).one()
-    return {statut for statut, nombre in zip(statuts, taches) if max(noms, nombre) <= seuils[statut]}
+    ])).one()
+    return {statut for statut, nombre in zip(statuts, nombres) if nombre <= seuils[statut]}
 
 
 STATUTS = ("todo", "doing", "done")
@@ -311,25 +351,35 @@ def colonnes_kanban(statuts=STATUTS, client="", projet="", intervenant="", offse
     plus vaut True s'il reste des tâches après ce paquet. Toutes les colonnes demandées sont lues en une requête
     (puis 3 pour les projets, clients et intervenants des cartes), au lieu d'une série de requêtes par colonne.
     """
+    tailles = dict(db.session.execute(
+        select(Compteur.nom, Compteur.valeur).where(Compteur.nom.in_([f"taches:{s}" for s in statuts]))
+    ).all())
+    seuils = {statut: seuil_peu_de_taches(tailles.get(f"taches:{statut}", 0)) for statut in statuts}
     # Recherche insensible à la casse et aux accents : on trouve d'abord les clients / projets / intervenants
-    # correspondants (index de recherche), puis leurs tâches
+    # correspondants (index de recherche), une seule fois, puis leurs tâches
     filtres = []
     for nom, texte in (("client", client), ("projet", projet), ("intervenant", intervenant)):
         if texte.strip():
             modele, colonne, vers_colonne = FILTRES_TACHES[nom]
-            filtres.append((ids_par_nom(modele, texte), colonne, vers_colonne))
+            ids = noms_trouves(modele, texte, max(seuils.values()))
+            if ids is None:
+                # Beaucoup de noms : la recherche est refaite dans la requête des colonnes, mais une seule fois pour
+                # toutes (WITH : SQLite garde son résultat, utilisé par chaque colonne)
+                filtres.append((select(ids_par_nom(modele, texte).cte()), colonne, vers_colonne, None))
+            else:
+                filtres.append((liste_sql(ids), colonne, vers_colonne, len(ids)))
     # SQLite ne sait pas combien de tâches un nom va retenir, et choisit toujours de parcourir la colonne par échéance :
     # très lent pour un nom rare (tout le million de tâches terminées est lu). On compte donc d'abord :
     # - peu de tâches : on part du nom rare (index intervenant / projet), puis on trie ces quelques tâches ;
     # - beaucoup : on parcourt la colonne par échéance, les 11 premières sont vite trouvées.
     # Décision prise colonne par colonne : un intervenant peut avoir 3 tâches « en cours » et 2 000 « terminées ».
-    peu_de_taches = [colonnes_ou_peu_de_taches(statuts, *filtre) for filtre in filtres]
+    peu_de_taches = [colonnes_ou_peu_de_taches(seuils, *filtre) for filtre in filtres]
     colonnes = []
     for statut in statuts:
         rare = next((filtre for filtre, peu in zip(filtres, peu_de_taches) if statut in peu), None)
         colonne_sql = select(Tache.id).where((sans_index(Tache.status) if rare else Tache.status) == statut)
         for filtre in filtres:
-            ids, colonne, vers_colonne = filtre
+            ids, colonne, vers_colonne, _ = filtre
             if rare and filtre is not rare:
                 colonne = sans_index(colonne)  # SQLite doit partir du filtre rare, pas d'un autre
             colonne_sql = colonne_sql.where(colonne.in_(vers_colonne(ids)))
@@ -383,6 +433,9 @@ SUGGESTIONS = {
     "clients": (Client, Client.company_name),
     "intervenants": (Intervenant, Intervenant.prenom + " " + Intervenant.nom),
 }
+SUGGESTIONS_PAR_REPONSE = 10
+# Mesuré par test_load/seuil_suggestions.py, décision comprise (lecture des noms trouvés jusqu'au seuil)
+RAPPORT_DE_COUT_SUGGESTIONS = 1.0
 
 
 @app.route("/suggestions/<modele>")
@@ -395,12 +448,23 @@ def suggestions(modele):
     if len(texte) < 2:
         return jsonify([])
     classe, nom = SUGGESTIONS[modele]
+    # Même dilemme que le kanban : trier tous les noms trouvés est rapide s'ils sont peu nombreux, mais un début de nom
+    # courant (« Mar », « Projet ») en trouve des dizaines de milliers. On compte d'abord, en s'arrêtant au seuil :
+    # - peu de noms : on les prend dans l'index de recherche, puis on les trie ;
+    # - beaucoup : on parcourt les noms dans l'ordre alphabétique (index sur « recherche »), les 10 premiers arrivent vite.
+    seuil = seuil_strategie(compteur(classe.__tablename__), SUGGESTIONS_PAR_REPONSE, RAPPORT_DE_COUT_SUGGESTIONS)
+    trouves = noms_trouves(classe, texte, seuil)  # la recherche plein texte n'est faite qu'une fois
+    if trouves is not None:
+        condition = classe.id.in_(liste_sql(trouves))
+    else:
+        condition = classe.recherche.contains(sans_accents(texte), autoescape=True)
     # Colonnes seules (pas d'objets ORM) : on n'affiche que l'identifiant et le nom
     lignes = db.session.execute(
-        select(classe.id, nom)
-        .where(classe.id.in_(ids_par_nom(classe, texte)))
-        .order_by(nom)
-        .limit(10)
+        select(classe.id, nom).where(condition)
+        # Ordre alphabétique sans accents ni majuscules (« Émilie » avec les E, pas après « Zoé »).
+        # Homonymes : départagés par id, même ordre quelle que soit la stratégie (l'index range aussi par id)
+        .order_by(classe.recherche, classe.id)
+        .limit(SUGGESTIONS_PAR_REPONSE)
     ).all()
     return jsonify([{"id": id_, "nom": texte_affiche} for id_, texte_affiche in lignes])
 
@@ -582,9 +646,15 @@ def read_intervenants():
                 & (Intervenant_Competence.niveau_competence >= (int(niveau) if niveau.isdigit() else 0))
             )
         )
+    # Menu du filtre par compétence : seulement pour la page complète (une requête partielle ne renvoie que les lignes),
+    # et en colonnes seules (identifiant, nom) : inutile de créer un objet par compétence (2 000 au ×10)
+    competences = [] if request.args.get("partiel") else [
+        # même ordre qu'avant (sinon : celui de l'index sur le nom) ; listes [id, nom] envoyées en JSON dans la page
+        [id_, nom] for id_, nom in db.session.execute(select(Competence.id, Competence.name).order_by(Competence.id))
+    ]
     return liste_paginee(
         query, "intervenants.html", "_lignes_intervenants.html",
-        total_sans_filtre=compteur("intervenants"), liste_competences=Competence.query.all(),
+        total_sans_filtre=compteur("intervenants"), liste_competences=competences,
     )
 
 
@@ -882,13 +952,17 @@ def read_client():
     nom = request.args.get("NomEntreprise", "").strip()
     if nom:
         query = query.filter(Client.id.in_(ids_par_nom(Client, nom)))
-    # Ville, code postal, secteur : peu utilisés, sur une petite table, la recherche ligne par ligne suffit
+    # Ville, secteur : colonnes déjà sans accents ni majuscules (models.py), comparées directement par SQLite.
+    # Appeler sans_accents() sur chaque ligne coûtait 32 ms au ×10 : 50 000 appels d'une fonction Python.
+    # Code postal : pas d'accents, et LIKE ignore déjà la casse.
     for parametre, colonne in (
-        ("Ville", Client.city),
+        ("Ville", Client.ville_recherche),
         ("CodePostal", Client.zip_code),
-        ("Secteur", Client.activity_sector),
+        ("Secteur", Client.secteur_recherche),
     ):
-        query = filtre_texte(query, colonne, request.args.get(parametre, ""))
+        valeur = sans_accents(request.args.get(parametre, "").strip())
+        if valeur:
+            query = query.filter(colonne.contains(valeur, autoescape=True))
     return liste_paginee(query, "client.html", "_lignes_clients.html", total_sans_filtre=compteur("clients"))
 
 
@@ -1140,6 +1214,11 @@ def edit_projet(projet_id):
         form.intervenants.data = [
             liaison.intervenant_id for liaison in projet.intervenants
         ]
+        # Le champ du formulaire s'appelle « competences » et la relation « competences_requises » : obj=projet ne
+        # les remplit donc pas. Sans ces lignes, le formulaire arrivait vide et l'enregistrer effaçait les compétences.
+        for exigence in projet.competences_requises:
+            form.competences.append_entry({"competence_id": exigence.competence_id, "niveau_requis": exigence.niveau_requis})
+            form.competences[-1].competence_id.choices = form.all_competences
 
     if form.validate_on_submit():
         try:
@@ -1151,6 +1230,7 @@ def edit_projet(projet_id):
             projet.status = form.status.data
             Projet_Intervenant.query.filter_by(projet_id=projet.id).delete()
             projet.competences_requises = []
+            db.session.flush()  # anciennes lignes supprimées avant d'insérer les nouvelles (même clé si on garde une compétence)
             for entry in form.competences.entries:
                 nouvelle_comp = ProjetCompetence(
                     competence_id=entry.form.competence_id.data,

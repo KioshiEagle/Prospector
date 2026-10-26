@@ -55,7 +55,11 @@
                             {{ subform.csrf_token }}
                             <div class="col-md-6">
                                 <label for="{{ subform.competence_id.id }}" class="form-label small">Compétence</label>
-                                {{ subform.competence_id(class="form-select js-filtrable", choices=form.all_competences) }}
+                                {# Seulement l'option choisie : le navigateur ajoute les autres (liste-competences) #}
+                                {% set champ = subform.competence_id %}
+                                <select class="form-select js-filtrable" id="{{ champ.id }}" name="{{ champ.name }}">
+                                    {% if champ.data %}<option value="{{ champ.data }}" selected>{{ form.noms_competences.get(champ.data, champ.data) }}</option>{% endif %}
+                                </select>
                             </div>
                             <div class="col-md-4">
                                 {{ subform.niveau_competence.label(class="form-label small", for=subform.niveau_competence.id) }}
@@ -136,14 +140,13 @@
     </div>
 </div>
 
+<script type="application/json" id="liste-competences">{{ form.all_competences|tojson }}</script>
+
 <div style="display:none;">
     <div id="competences-template" class="subform-entry row align-items-end mb-2 border-bottom pb-2">
         <div class="col-md-6">
             <label class="form-label small">Compétence</label>
             <select class="form-select js-filtrable" name="competences-__index__-competence_id">
-                {% for id, name in form.all_competences %}
-                    <option value="{{ id }}">{{ name }}</option>
-                {% endfor %}
             </select>            
         </div>
         <div class="col-md-4">
@@ -247,7 +250,10 @@
         }
 
         // Compétences : menus filtrables (sauf les lignes modèles, qui sont clonées pour ajouter une ligne)
+        // Toutes les compétences, envoyées une fois : on en remplit chaque menu (et la ligne modèle, clonée pour ajouter une ligne)
+        const competences = listeDeLaPage('liste-competences');
         document.querySelectorAll('select.js-filtrable').forEach(select => {
+            remplirOptions(select, competences);
             if (!select.closest('[id$="-template"]')) menuFiltrable(select);
         });
 

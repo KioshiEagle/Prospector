@@ -21,15 +21,18 @@ class Client(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     company_name = db.Column(db.String(100), nullable=False)
-    recherche = db.Column(db.Text)  # nom sans accents ni majuscules, pour la recherche (voir texte_de_recherche)
+    # index : suggestions par ordre alphabétique, sans tenir compte des accents ni des majuscules
+    recherche = db.Column(db.Text, index=True)  # nom sans accents ni majuscules, pour la recherche (voir texte_de_recherche)
     contact_name = db.Column(db.String(100))
     address = db.Column(db.String(255))
     city = db.Column(db.String(100))
+    ville_recherche = db.Column(db.Text)  # ville sans accents ni majuscules, pour le filtre de la liste
     zip_code = db.Column(db.String(20))
     phone = db.Column(db.String(50))
     email = db.Column(db.String(250))
     website = db.Column(db.String(100))
     activity_sector = db.Column(db.String(100))
+    secteur_recherche = db.Column(db.Text)  # secteur sans accents ni majuscules, pour le filtre de la liste
     interactions = db.relationship(
         'Interaction',
         back_populates='client',
@@ -139,7 +142,8 @@ class Projet(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100),nullable=False)
-    recherche = db.Column(db.Text)  # nom sans accents ni majuscules, pour la recherche (voir texte_de_recherche)
+    # index : suggestions par ordre alphabétique, sans tenir compte des accents ni des majuscules
+    recherche = db.Column(db.Text, index=True)  # nom sans accents ni majuscules, pour la recherche (voir texte_de_recherche)
     client_id = db.Column(db.Integer, db.ForeignKey('clients.id'),nullable=False, index=True)  # projets d'un client
     description = db.Column(db.Text)
     start_date = db.Column(db.Date)
@@ -163,7 +167,8 @@ class Intervenant(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     nom = db.Column(db.String(100), nullable=False)
     prenom = db.Column(db.String(100), nullable=False)
-    recherche = db.Column(db.Text)  # « prénom nom » sans accents ni majuscules (voir texte_de_recherche)
+    # index : suggestions par ordre alphabétique, sans tenir compte des accents ni des majuscules
+    recherche = db.Column(db.Text, index=True)  # « prénom nom » sans accents ni majuscules (voir texte_de_recherche)
     phone = db.Column(db.String(20))
     email = db.Column(db.String(120))
     statut = db.Column(db.String(50))
@@ -266,7 +271,8 @@ class Projet_Intervenant(db.Model):
     __tablename__ = 'projet_intervenant'
 
     projet_id = db.Column(db.Integer, db.ForeignKey('projets.id'), primary_key = True)
-    intervenant_id = db.Column(db.Integer, db.ForeignKey('intervenants.id'),primary_key=True)
+    # index : retrouver les projets d'un intervenant qu'on supprime (la clé primaire commence par projet_id)
+    intervenant_id = db.Column(db.Integer, db.ForeignKey('intervenants.id'),primary_key=True, index=True)
 
     projet = db.relationship('Projet',back_populates='intervenants')
     intervenant = db.relationship('Intervenant',back_populates='projets')
@@ -354,3 +360,11 @@ def mettre_a_jour_recherche(mapper, connexion, objet):
 for _modele in TEXTE_DE_RECHERCHE:
     event.listen(_modele, "before_insert", mettre_a_jour_recherche)
     event.listen(_modele, "before_update", mettre_a_jour_recherche)
+
+
+@event.listens_for(Client, "before_insert")
+@event.listens_for(Client, "before_update")
+def mettre_a_jour_filtres_client(mapper, connexion, client):
+    """Ville et secteur déjà sans accents : le filtre de la liste compare directement, sans fonction Python par ligne."""
+    client.ville_recherche = sans_accents(client.city)
+    client.secteur_recherche = sans_accents(client.activity_sector)

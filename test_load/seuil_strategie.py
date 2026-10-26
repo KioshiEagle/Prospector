@@ -18,38 +18,44 @@ Les index manquants sont créés dans une transaction annulée à la fin : la ba
     python test_load/seuil_strategie.py instance/database.db --rapport 1   # vérifier la valeur de app.py
 """
 
+import json
 import math
+import os
+import random
 import sqlite3
 import statistics
 import sys
 import time
 
-FTS = "SELECT rowid FROM recherche_{table} WHERE recherche_{table} MATCH '\"{texte}\"'"
-LIKE = "SELECT id FROM {table} WHERE recherche LIKE '%{texte}%'"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from models import sans_accents  # noqa: E402
 
-# (filtre, libellé, sous-requête des identifiants) : du plus rare au plus fréquent
-RECHERCHES = [
-    ("intervenant", "1 personne", FTS.format(table="intervenants", texte="prenom12345 nom12345")),
-    ("intervenant", "~11", FTS.format(table="intervenants", texte="prenom12345")),
-    ("intervenant", "~20", FTS.format(table="intervenants", texte="1234 nom")),
-    ("intervenant", "~111", FTS.format(table="intervenants", texte="prenom1234")),
-    ("intervenant", "~200", FTS.format(table="intervenants", texte="234 nom")),
-    ("intervenant", "~1 111", FTS.format(table="intervenants", texte="prenom123")),
-    ("intervenant", "~2 000", FTS.format(table="intervenants", texte="34 nom")),
-    ("intervenant", "~11 111", FTS.format(table="intervenants", texte="prenom12")),
-    ("intervenant", "~20 000", FTS.format(table="intervenants", texte="4 nom")),
-    ("intervenant", "~111 000", FTS.format(table="intervenants", texte="prenom1")),
-    ("intervenant", "2 lettres (LIKE)", LIKE.format(table="intervenants", texte="pr")),
-    ("projet", "1 projet", FTS.format(table="projets", texte="projet 123456")),
-    ("projet", "~11", FTS.format(table="projets", texte="projet 12345")),
-    ("projet", "~111", FTS.format(table="projets", texte="projet 1234")),
-    ("projet", "~1 111", FTS.format(table="projets", texte="projet 123")),
-    ("projet", "~11 111", FTS.format(table="projets", texte="projet 12")),
-    ("client", "1 petit client", FTS.format(table="clients", texte="client 12345")),
-    ("client", "~111 clients", FTS.format(table="clients", texte="client 123")),
-    ("client", "le plus gros client", "SELECT 1"),
-    ("client", "~11 111 clients", FTS.format(table="clients", texte="client 1")),
-]
+TABLES = {"intervenant": ("intervenants", "prenom || ' ' || nom"), "projet": ("projets", "name"),
+          "client": ("clients", "company_name")}
+
+
+def recherches(cx, par_filtre=12):
+    """(filtre, texte, sous-requête des identifiants trouvés) : des noms complets et des débuts de noms tirés de la base,
+    comme dans locustfile.py, plus le plus gros client. Comme dans l'application, la recherche plein texte est faite
+    une seule fois : les identifiants sont ensuite passés en liste JSON (en dehors des chronomètres)."""
+    random.seed(1)
+    liste = []
+    for filtre, (table, nom) in TABLES.items():
+        noms = [v for (v,) in cx.execute(f"SELECT {nom} FROM {table} ORDER BY random() LIMIT {par_filtre}")]
+        textes = noms[: par_filtre // 2] + [n[:random.randint(2, 6)] for n in noms[par_filtre // 2:]]
+        if filtre == "client":
+            textes.append(cx.execute("SELECT company_name FROM clients WHERE id = (SELECT client_id FROM projets "
+                                     "GROUP BY client_id ORDER BY count(*) DESC LIMIT 1)").fetchone()[0])
+        for texte in textes:
+            cherche = sans_accents(texte.strip())
+            if len(cherche) >= 3:
+                ids = [i for (i,) in cx.execute(f"SELECT rowid FROM recherche_{table} WHERE recherche_{table} MATCH ?",
+                                                ('"' + cherche.replace('"', '""') + '"',))]
+            else:
+                ids = [i for (i,) in cx.execute(f"SELECT id FROM {table} WHERE recherche LIKE ?", (f"%{cherche}%",))]
+            liste.append((filtre, texte[:20], f"SELECT value FROM json_each('{json.dumps(ids)}')"))
+    return liste
+
 
 COLONNE = {"intervenant": "intervenant_id", "projet": "projet_id", "client": "projet_id"}
 INDEX = {
@@ -88,7 +94,7 @@ def main(chemin, rapport_impose):
 
     print(f"{'filtre':12} {'recherche':20} {'statut':6} {'noms':>7} {'candidates':>10} {'A (ms)':>8} {'D (ms)':>8}  meilleure")
     points = []
-    for filtre, libelle, ids in RECHERCHES:
+    for filtre, libelle, ids in recherches(cx):
         noms = cx.execute(f"SELECT count(*) FROM ({ids})").fetchone()[0]
         for statut in ("todo", "doing", "done"):
             filtre_sql = condition(filtre, ids)

@@ -6,6 +6,22 @@ function menuFiltrable(select) {
     new TomSelect(select, { maxOptions: null, placeholder: 'Tapez pour filtrer…' });
 }
 
+// Remplit un <select> avec la liste [[id, nom], ...] envoyée UNE fois dans la page (balise JSON), au lieu que le
+// serveur répète toutes les options dans chaque menu. Les options sans valeur (« Choisir... ») et le choix courant restent.
+function remplirOptions(select, liste) {
+    const choisie = select.value;
+    select.querySelectorAll('option:not([value=""])').forEach(o => o.remove());
+    const options = document.createDocumentFragment();
+    for (const [id, nom] of liste) options.appendChild(new Option(nom, id));
+    select.appendChild(options);
+    if (choisie) select.value = choisie;
+}
+
+// Liste lue dans une balise <script type="application/json" id="...">
+function listeDeLaPage(id) {
+    return JSON.parse(document.getElementById(id).textContent);
+}
+
 // À appeler après avoir activé / désactivé des <option> du <select> d'origine : Tom Select ne relit pas
 // les options qu'il connaît déjà (même avec sync()), il faut les mettre à jour une par une.
 function synchroniserOptions(select) {

@@ -64,6 +64,7 @@
     <div id="active-filters"></div>
 </div>
 
+<script type="application/json" id="liste-competences">{{ liste_competences|tojson }}</script>
 <template id="tpl-competence">
     <div class="filter-row" data-filter-type="competence" style="align-items: flex-start;">
         <span class="label" style="margin-top: 8px;">Compétences :</span>
@@ -71,9 +72,7 @@
             <div class="comp-criteria-row" style="display: flex; gap: 5px; align-items: center;">
                 <select class="input-comp-id form-select form-select-sm" style="width: 150px;">
                     <option value="" disabled selected>Choisir...</option>
-                    {% for c in liste_competences %}
-                        <option value="{{ c.id }}">{{ c.name }}</option>
-                    {% endfor %}
+                    {# Les compétences sont ajoutées par le navigateur, depuis liste-competences (envoyée une fois) #}
                 </select>
                 <input type="number" class="input-comp-level form-control form-control-sm"
                        placeholder="Niv" min="1" max="10" value="1" style="width: 60px;">
@@ -182,6 +181,10 @@ document.addEventListener('DOMContentLoaded', function() {
             addFilterRow(type);
         });
     });
+
+    // Menu des compétences du filtre : rempli une fois, avant que les lignes de filtre ne soient copiées depuis le modèle
+    remplirOptions(document.getElementById('tpl-competence').content.querySelector('.input-comp-id'),
+                   listeDeLaPage('liste-competences'));
 
     function addFilterRow(type) {
         const template = document.getElementById('tpl-' + type);

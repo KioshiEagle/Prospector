@@ -49,6 +49,13 @@ Les répartitions sont volontairement inégales, comme dans la réalité. Ce son
 | Interactions par client | 0 à 200, moyenne ≈ 10, médiane 2 |
 | Intervenants par projet | 1 à 5 |
 | Tâches par projet | 0 à 20, 70 % terminées |
+| Échéances des tâches | Passées si terminées, proches si en cours, à venir sinon ; 10 % sans échéance |
+| Noms des intervenants | Prénoms et noms français : quelques noms très courants (Martin ≈ 0,5 %, comme en France) et une longue traîne de noms rares ; il y a donc des homonymes |
+| Noms des clients | Plusieurs formes : « Moreau SAS », « Atlantique Logistique », « BTX Ingénierie », « Groupe Petit »… |
+| Villes des clients | 58 villes pondérées par leur poids économique (Paris ≈ 33 %, Lyon ≈ 7 %…), avec code postal et secteur d'activité |
+| Noms des projets | « action + objet » (« Refonte du site web », « Migration ERP »…), un sur trois suivi du nom du client : beaucoup commencent pareil |
+
+Les noms sont générés par `donnees_realistes.py`. Avant le 26/10/2026, ils étaient synthétiques (« Prenom123 Nom123 », « Client 45 », tous les clients à Nancy) : un début de nom correspondait alors à toute la table, ce qui faussait le coût des recherches. Les mesures faites avant cette date ne sont pas directement comparables.
 
 ## Utilisateurs
 

@@ -80,6 +80,8 @@ with base() as cx:
         "projet": echantillon("projets", "name"),
         "intervenant": echantillon("intervenants", "prenom || ' ' || nom"),
     }
+    # Villes tapées dans le filtre de la liste des clients : tirées parmi les clients, donc selon leur fréquence
+    VILLES = [v for v in echantillon("clients", "city") if v] or ["Nancy"]
     COMPTES = colonne("SELECT email FROM user WHERE email LIKE 'loadtest%'")
     ADMINS = colonne("SELECT email FROM user WHERE email LIKE 'loadadmin%'")
 if not COMPTES:
@@ -185,7 +187,7 @@ class Utilisateur(Connecte):
         liste, filtres = random.choice([
             ("/intervenant", {"statuts": random.choice(["FISE", "FISA,FISEA", "FISE,FISA,FISEA"])}),
             ("/projets", {"client": random.choice(NOMS_FILTRES["client"])}),
-            ("/client", {"Ville": "nancy"}),
+            ("/client", {"Ville": random.choice(VILLES)}),
         ])
         params = {"partiel": 1, "page": random.randint(2, 4)} if random.random() < 0.5 else {"partiel": 1, "page": 1, **filtres}
         self.client.get(liste, params=params, name=f"{liste} (page ou filtre)")
