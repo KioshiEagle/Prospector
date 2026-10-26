@@ -46,18 +46,39 @@ def base():
 
 # On lit les identifiants qui existent vraiment, pour répartir les requêtes sur toute la base
 # (viser toujours les mêmes lignes fausse le test : cache trop efficace ou contention artificielle).
+ECHANTILLON = 20_000  # noms à taper dans les recherches : au plus 20 000, tirés au hasard dans toute la table
+
 with base() as cx:
     def colonne(requete):
         return [r[0] for r in cx.execute(requete)]
-    INTERVENANTS = colonne("SELECT id FROM intervenants")
-    CLIENTS = colonne("SELECT id FROM clients")
-    PROJETS = colonne("SELECT id FROM projets")
-    TACHES = colonne("SELECT id FROM taches")
+
+    def identifiants(table):
+        """Toute la plage d'identifiants de la table : chaque requête peut viser n'importe quelle ligne de la base.
+        Un range ne prend pas de mémoire, même pour 15 millions de lignes (random.choice y tire directement)."""
+        mini, maxi = cx.execute(f"SELECT min(id), max(id) FROM {table}").fetchone()
+        return range(mini, maxi + 1)
+
+    def echantillon(table, expression):
+        """Valeurs d'au plus ECHANTILLON lignes de la table, tirées au hasard parmi toutes ses lignes."""
+        mini, maxi, nombre = cx.execute(f"SELECT min(id), max(id), count(*) FROM {table}").fetchone()
+        if nombre <= ECHANTILLON:
+            return colonne(f"SELECT {expression} FROM {table}")
+        tires = random.sample(range(mini, maxi + 1), ECHANTILLON)
+        valeurs = []
+        for debut in range(0, len(tires), 5_000):
+            paquet = tires[debut:debut + 5_000]
+            valeurs += colonne(f"SELECT {expression} FROM {table} WHERE id IN ({','.join(map(str, paquet))})")
+        return valeurs
+
+    INTERVENANTS = identifiants("intervenants")
+    CLIENTS = identifiants("clients")
+    PROJETS = identifiants("projets")
+    TACHES = identifiants("taches")
     # Textes tapés dans les filtres du dashboard
     NOMS_FILTRES = {
-        "client": colonne("SELECT company_name FROM clients"),
-        "projet": colonne("SELECT name FROM projets"),
-        "intervenant": colonne("SELECT prenom || ' ' || nom FROM intervenants"),
+        "client": echantillon("clients", "company_name"),
+        "projet": echantillon("projets", "name"),
+        "intervenant": echantillon("intervenants", "prenom || ' ' || nom"),
     }
     COMPTES = colonne("SELECT email FROM user WHERE email LIKE 'loadtest%'")
     ADMINS = colonne("SELECT email FROM user WHERE email LIKE 'loadadmin%'")
@@ -241,8 +262,11 @@ class Utilisateur(Connecte):
     # --- Projets ---
     @task(1)
     def ajouter_projet(self):
+        # Le client se choisit par recherche : on tape son nom, puis on envoie l'identifiant de la suggestion
+        self.chercher("clients", NOMS_FILTRES["client"])
         id_projet = self.creer_puis_trouver("/projets/add", "/projets/add", "projets", "name", {
-            "name": unique("projet"), "description": "Projet créé par le test de charge"})
+            "name": unique("projet"), "description": "Projet créé par le test de charge",
+            "client_id": str(random.choice(CLIENTS))})
         if id_projet:
             self.crees["projet"].append(id_projet)
 

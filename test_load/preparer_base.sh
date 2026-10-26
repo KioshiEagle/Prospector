@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PROFIL=${1:?"Profil manquant : demo, ecole, regional ou national"}
+PROFIL=${1:?"Profil manquant : demo, ecole, regional, national, national_x10 ou national_x100"}
 REFERENCE="instance/reference_${PROFIL}.db"
 
 case "$PROFIL" in
@@ -17,6 +17,8 @@ case "$PROFIL" in
     ecole) COMPTES=50 ;;
     regional) COMPTES=500 ;;
     national) COMPTES=2000 ;;
+    national_x10) COMPTES=20000 ;;
+    national_x100) COMPTES=200000 ;;
     *) echo "Profil inconnu : $PROFIL" >&2; exit 1 ;;
 esac
 

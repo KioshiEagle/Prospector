@@ -1,6 +1,6 @@
 from flask_wtf import FlaskForm, Form
 from wtforms import SelectMultipleField,FieldList, FormField, StringField, SubmitField, SelectField, TextAreaField, IntegerField, FloatField, DateField, DateTimeField, BooleanField
-from wtforms.validators import DataRequired, Email, Length, Optional, NumberRange
+from wtforms.validators import DataRequired, Email, Length, Optional, NumberRange, ValidationError
 from flask_wtf.file import FileField, FileRequired, FileAllowed
 from sqlalchemy.orm import class_mapper
 from sqlalchemy import String, Integer
@@ -118,11 +118,13 @@ class ProjetCompetenceForm(Form):
     niveau_requis = IntegerField('Niveau Requis', default=5, validators=[NumberRange(min=0, max=10), DataRequired()])
 class ProjetForm(FlaskForm):
     name = StringField('Nom du Projet', validators=[DataRequired(), Length(min=2, max=100)])
-    client_id = SelectField('Client', coerce=int, validators=[DataRequired()])
+    # Client et intervenants sont choisis avec des champs de recherche (/suggestions), pas dans des menus listant
+    # toute la table : WTForms ne connaît donc pas la liste des choix, on vérifie nous-mêmes qu'ils existent.
+    client_id = SelectField('Client', coerce=int, validators=[DataRequired()], choices=[], validate_choice=False)
     start_date = DateField('Date de début', validators=[Optional()])
     end_date = DateField('Date de fin', validators=[Optional()])
     description = TextAreaField('Description', validators=[DataRequired()])
-    intervenants = SelectMultipleField('Intervenants', coerce=int, validators=[Optional()])
+    intervenants = SelectMultipleField('Intervenants', coerce=int, validators=[Optional()], choices=[], validate_choice=False)
     status = SelectField('Statut',validators=[DataRequired(), Length(min=2, max=49)] )
 
     competences = FieldList(FormField(ProjetCompetenceForm), min_entries=0)
@@ -133,16 +135,31 @@ class ProjetForm(FlaskForm):
         super(ProjetForm, self).__init__(*args, **kwargs)
         self.status.choices = ["A venir","En cours","Terminé"]
         try:
-            self.client_id.choices = [(c.id, c.company_name) for c in Client.query.all()]
-            self.intervenants.choices = [(i.id, f"{i.nom} {i.prenom}") for i in Intervenant.query.all()]
             choix_competences = [(c.id, c.name) for c in db.session.query(Competence).all()]
         except Exception:
-            self.client_id.choices = []
-            self.intervenants.choices = []
             choix_competences = []
         self.all_competences = choix_competences
         for subform in self.competences:
             subform.competence_id.choices = choix_competences
+
+    def validate_client_id(self, champ):
+        if champ.data is not None and db.session.get(Client, champ.data) is None:
+            raise ValidationError("Ce client n'existe pas.")
+
+    def validate_intervenants(self, champ):
+        ids = set(champ.data or [])
+        if ids and db.session.query(Intervenant.id).filter(Intervenant.id.in_(ids)).count() != len(ids):
+            raise ValidationError("Un des intervenants choisis n'existe pas.")
+
+    def libelles_choisis(self):
+        """Noms à afficher pour le client et les intervenants déjà choisis (modification, ou formulaire renvoyé avec une erreur)."""
+        client = db.session.get(Client, self.client_id.data) if self.client_id.data else None
+        ids = self.intervenants.data or []
+        intervenants = (
+            db.session.query(Intervenant.id, Intervenant.prenom + " " + Intervenant.nom)
+            .filter(Intervenant.id.in_(ids)).all() if ids else []
+        )
+        return client.company_name if client else "", intervenants
 
 
 class UploadClientForm(FlaskForm):

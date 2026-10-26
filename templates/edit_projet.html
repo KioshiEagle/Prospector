@@ -25,12 +25,37 @@
             <div class="row mb-4">
                 <div class="col-md-6">
                     <h4 class="text-primary mb-3">Informations Générales</h4>
+                    {% set nom_client, intervenants_choisis = form.libelles_choisis() %}
                     {{ render_field(form.name) }}
-                    {{ render_field(form.client_id) }}
+                    {# Client : recherche avec suggestions (le menu listait tous les clients) #}
+                    <div class="mb-3">
+                        <label class="form-label" for="client_texte">{{ form.client_id.label.text }}</label>
+                        <input type="text" id="client_texte" class="form-control {{ 'is-invalid' if form.client_id.errors }}"
+                               required autocomplete="off" placeholder="Tapez au moins 2 lettres…" value="{{ nom_client }}"
+                               data-suggestions="{{ url_for('suggestions', modele='clients') }}">
+                        <input type="hidden" name="client_id" id="client_id" value="{{ form.client_id.data or '' }}">
+                        {% for erreur in form.client_id.errors %}<div class="invalid-feedback d-block">{{ erreur }}</div>{% endfor %}
+                    </div>
                     {{ render_field(form.start_date) }}
                     {{ render_field(form.end_date) }}
                     {{ render_field(form.description) }}
-                    {{ render_field(form.intervenants) }}
+                    {# Intervenants : choix multiple par recherche ; chaque intervenant choisi est un badge avec son champ caché #}
+                    <div class="mb-3">
+                        <label class="form-label" for="intervenants_texte">{{ form.intervenants.label.text }}</label>
+                        <div id="intervenants_choisis" class="d-flex flex-wrap gap-1 mb-2">
+                            {% for id, nom in intervenants_choisis %}
+                                <span class="badge bg-secondary d-inline-flex align-items-center gap-1">{{ nom }}
+                                    <input type="hidden" name="intervenants" value="{{ id }}">
+                                    <button type="button" class="btn-close btn-close-white js-retirer" aria-label="Retirer"></button>
+                                </span>
+                            {% endfor %}
+                        </div>
+                        <input type="text" id="intervenants_texte" class="form-control {{ 'is-invalid' if form.intervenants.errors }}"
+                               autocomplete="off" placeholder="Ajouter un intervenant (tapez un nom)…"
+                               data-suggestions="{{ url_for('suggestions', modele='intervenants') }}">
+                        <input type="hidden" id="intervenant_a_ajouter">
+                        {% for erreur in form.intervenants.errors %}<div class="invalid-feedback d-block">{{ erreur }}</div>{% endfor %}
+                    </div>
                     {{ render_field(form.status) }}
             </div>
             <div class="mb-4 bg-light p-3 rounded">
@@ -46,7 +71,7 @@
                 {{ subform.csrf_token }}
                 <div class="col-md-6">
                     <label class="form-label small">Compétence</label>
-                    {{ subform.competence_id(class="form-select", choices=form.all_competences) }}
+                    {{ subform.competence_id(class="form-select js-filtrable", choices=form.all_competences) }}
                 </div>
                 <div class="col-md-4">
                     <label class="form-label small">Niveau Min.</label>
@@ -71,7 +96,7 @@
     <div id="competences-template" class="subform-entry row align-items-end mb-2 border-bottom pb-2">
         <div class="col-md-6">
             <label class="form-label small">Compétence</label>
-            <select class="form-select" name="competences-__index__-competence_id">
+            <select class="form-select js-filtrable" name="competences-__index__-competence_id">
                 {% for id, name in form.all_competences %}
                     <option value="{{ id }}">{{ name }}</option>
                 {% endfor %}
@@ -132,6 +157,11 @@
 
 <script type="text/javascript">
     document.addEventListener('DOMContentLoaded', function () {
+        // Client et intervenants : recherche avec suggestions au lieu de menus listant toute la table
+        champSuggestions(document.getElementById('client_texte'), document.getElementById('client_id'));
+        champSuggestionsMultiple(document.getElementById('intervenants_texte'), document.getElementById('intervenant_a_ajouter'),
+                                 document.getElementById('intervenants_choisis'), 'intervenants');
+
         function updateIndices(prefix) {
             const list = document.getElementById(`${prefix}-list`);
             const rows = list.querySelectorAll('.subform-entry');
@@ -163,6 +193,7 @@
             
             newRow.innerHTML = newRow.innerHTML.replace(/__index__/g, newIndex);
             list.appendChild(newRow);
+            newRow.querySelectorAll('select.js-filtrable').forEach(menuFiltrable);
         }
 
         function removeForm(button) {
@@ -175,6 +206,11 @@
                 updateIndices(prefix);
             }
         }
+
+        // Compétences : menus filtrables (sauf les lignes modèles, qui sont clonées pour ajouter une ligne)
+        document.querySelectorAll('select.js-filtrable').forEach(select => {
+            if (!select.closest('[id$="-template"]')) menuFiltrable(select);
+        });
 
         document.querySelectorAll('.js-add-form').forEach(button => {
             button.addEventListener('click', () => addForm(button.dataset.prefix));

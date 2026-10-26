@@ -5,11 +5,23 @@ from flask_migrate import Migrate
 from flask_admin import AdminIndexView
 from flask_admin.contrib.sqla import ModelView
 from datetime import datetime
+from sqlalchemy import event
+import unicodedata
+
+
+def sans_accents(texte):
+    """Minuscules sans accents (« Équipe » → « equipe »), pour des recherches insensibles à la casse et aux accents."""
+    if texte is None:
+        return None
+    return "".join(c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c)).lower()
+
+
 class Client(db.Model):
     __tablename__ = 'clients'
 
     id = db.Column(db.Integer, primary_key=True)
     company_name = db.Column(db.String(100), nullable=False)
+    recherche = db.Column(db.Text)  # nom sans accents ni majuscules, pour la recherche (voir texte_de_recherche)
     contact_name = db.Column(db.String(100))
     address = db.Column(db.String(255))
     city = db.Column(db.String(100))
@@ -101,6 +113,8 @@ class Document(db.Model):
 
 class Tache(db.Model):
     __tablename__ = 'taches'
+    # Colonnes du kanban : « les tâches d'un statut, échéance la plus proche d'abord » et le nombre par statut
+    __table_args__ = (db.Index('ix_taches_status_end_date', 'status', 'end_date'),)
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100),nullable=False)
@@ -119,6 +133,7 @@ class Projet(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100),nullable=False)
+    recherche = db.Column(db.Text)  # nom sans accents ni majuscules, pour la recherche (voir texte_de_recherche)
     client_id = db.Column(db.Integer, db.ForeignKey('clients.id'),nullable=False)
     description = db.Column(db.Text)
     start_date = db.Column(db.Date)
@@ -142,6 +157,7 @@ class Intervenant(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     nom = db.Column(db.String(100), nullable=False)
     prenom = db.Column(db.String(100), nullable=False)
+    recherche = db.Column(db.Text)  # « prénom nom » sans accents ni majuscules (voir texte_de_recherche)
     phone = db.Column(db.String(20))
     email = db.Column(db.String(120))
     statut = db.Column(db.String(50))
@@ -293,3 +309,23 @@ class Interaction(db.Model):
 
     def __repr__(self):
         return f"<Interaction {self.date}>"
+
+
+# Recherche par nom : chaque modèle cherchable a une colonne « recherche » (son nom sans accents ni majuscules),
+# indexée par une table FTS5 en trigrammes (créée au démarrage, voir app.py). Ici : le texte cherché de chaque modèle,
+# en Python (pour l'ORM) et en SQL (pour remplir les lignes insérées sans passer par l'ORM).
+TEXTE_DE_RECHERCHE = {
+    Intervenant: (lambda i: f"{i.prenom} {i.nom}", "prenom || ' ' || nom"),
+    Client: (lambda c: c.company_name, "company_name"),
+    Projet: (lambda p: p.name, "name"),
+}
+
+
+def mettre_a_jour_recherche(mapper, connexion, objet):
+    texte, _ = TEXTE_DE_RECHERCHE[type(objet)]
+    objet.recherche = sans_accents(texte(objet))
+
+
+for _modele in TEXTE_DE_RECHERCHE:
+    event.listen(_modele, "before_insert", mettre_a_jour_recherche)
+    event.listen(_modele, "before_update", mettre_a_jour_recherche)

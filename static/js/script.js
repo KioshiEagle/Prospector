@@ -1,7 +1,27 @@
+// Menu déroulant filtrable dans le navigateur (Tom Select), pour les listes de référence de taille moyenne
+// (ex. ~200 compétences) : toutes les options restent dans la page, on tape pour filtrer, sans requête au serveur.
+// Ne jamais l'appliquer à un élément qui sera ensuite cloné : on clone le modèle intact, puis on l'active.
+function menuFiltrable(select) {
+    if (!select || select.tomselect || typeof TomSelect === 'undefined') return;
+    new TomSelect(select, { maxOptions: null, placeholder: 'Tapez pour filtrer…' });
+}
+
+// À appeler après avoir activé / désactivé des <option> du <select> d'origine : Tom Select ne relit pas
+// les options qu'il connaît déjà (même avec sync()), il faut les mettre à jour une par une.
+function synchroniserOptions(select) {
+    const ts = select.tomselect;
+    if (!ts) return;
+    select.querySelectorAll('option').forEach(o => {
+        if (o.value) ts.updateOption(o.value, { value: o.value, text: o.textContent, disabled: o.disabled });
+    });
+    ts.refreshOptions(false);
+}
+
 // Champ de recherche avec suggestions, à la place d'un <select> qui listerait toute la table.
 // texte : le champ visible, avec data-suggestions="/suggestions/<modele>" ; cache : le champ caché envoyé
 // avec le formulaire (l'identifiant choisi). Si le champ visible est « required », il faut choisir une suggestion.
-function champSuggestions(texte, cache) {
+// quandChoisi (facultatif) : appelée après le choix d'une suggestion (ex. relancer un filtre).
+function champSuggestions(texte, cache, quandChoisi) {
     const liste = document.createElement('div');
     liste.className = 'list-group position-absolute w-100 shadow-sm';
     liste.style.zIndex = 1060;  // au-dessus des modales Bootstrap
@@ -19,6 +39,7 @@ function champSuggestions(texte, cache) {
         texte.value = nom;
         liste.innerHTML = '';
         verifier();
+        if (quandChoisi) quandChoisi();
     }
 
     texte.addEventListener('input', function() {
@@ -52,6 +73,34 @@ function champSuggestions(texte, cache) {
     texte.addEventListener('blur', () => { liste.innerHTML = ''; });
     verifier();
     return { choisir: choisir };
+}
+
+// Choix multiple par recherche : chaque suggestion choisie devient un badge contenant un champ caché
+// <input name="nomChamp" value="id">, comme les options cochées d'un <select multiple>.
+function champSuggestionsMultiple(texte, temporaire, conteneur, nomChamp) {
+    champSuggestions(texte, temporaire, function() {
+        const id = temporaire.value;
+        if (!conteneur.querySelector(`input[name="${nomChamp}"][value="${id}"]`)) {  // pas de doublon
+            const badge = document.createElement('span');
+            badge.className = 'badge bg-secondary d-inline-flex align-items-center gap-1';
+            badge.append(texte.value);  // texte, jamais interprété comme du HTML
+            const cache = document.createElement('input');
+            cache.type = 'hidden';
+            cache.name = nomChamp;
+            cache.value = id;
+            const retirer = document.createElement('button');
+            retirer.type = 'button';
+            retirer.className = 'btn-close btn-close-white js-retirer';
+            retirer.setAttribute('aria-label', 'Retirer');
+            badge.append(cache, retirer);
+            conteneur.appendChild(badge);
+        }
+        texte.value = '';
+        temporaire.value = '';
+    });
+    conteneur.addEventListener('click', function(e) {
+        if (e.target.classList.contains('js-retirer')) e.target.closest('.badge').remove();
+    });
 }
 
 // Listes paginées côté serveur (intervenants, projets, clients).

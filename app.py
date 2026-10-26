@@ -1,7 +1,6 @@
 import csv
 import io
 import os
-import unicodedata
 from datetime import datetime
 from io import TextIOWrapper
 
@@ -20,7 +19,7 @@ from flask import (
 from flask_login import LoginManager, current_user
 from flask_migrate import Migrate
 from jinja2 import TemplateNotFound
-from sqlalchemy import event, func, select
+from sqlalchemy import bindparam, column, event, func, select, text
 from sqlalchemy.orm import selectinload
 
 from auth import auth
@@ -68,16 +67,7 @@ admin.init_app(app, index_view=AccueilAdmin())
 migrate = Migrate(app, db)
 
 
-def sans_accents(texte):
-    """Minuscules sans accents (« Équipe » → « equipe »), pour des recherches insensibles à la casse et aux accents."""
-    if texte is None:
-        return None
-    return "".join(
-        c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c)
-    ).lower()
-
-
-# Réglages de chaque connexion SQLite
+# Réglages de chaque connexion SQLite (sans_accents vient de models.py)
 with app.app_context():
 
     @event.listens_for(db.engine, "connect")
@@ -120,6 +110,10 @@ MODELES_DISPONIBLES = {
 
 with app.app_context():
     db.create_all()
+    # create_all() ne crée les index qu'avec les nouvelles tables : on ajoute ceux qui manquent aux tables existantes
+    for table in db.metadata.tables.values():
+        for index in table.indexes:
+            index.create(db.engine, checkfirst=True)
     sql_filename = "init_bdd.sql"
     try:
         with open(sql_filename, "r", encoding="utf-8") as file:
@@ -139,6 +133,63 @@ with app.app_context():
     except Exception:
         pass
 
+    # Recherche par nom : colonne « recherche » + index plein texte FTS5 en trigrammes, tenu à jour par des déclencheurs
+    with db.engine.begin() as cx:
+        for modele, (_, expression) in TEXTE_DE_RECHERCHE.items():
+            table = modele.__tablename__
+            fts = f"recherche_{table}"
+            colonnes = [c[1] for c in cx.exec_driver_sql(f"PRAGMA table_info({table})")]
+            if "recherche" not in colonnes:  # base créée avant l'ajout de la colonne
+                cx.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN recherche TEXT")
+            if cx.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE name = ?", (fts,)).first() is None:
+                # Ordre important : remplir la colonne AVANT de créer les déclencheurs. Sinon, l'UPDATE ferait retirer
+                # de l'index FTS des lignes qui n'y sont pas encore, ce que FTS5 signale comme une base corrompue.
+                for suffixe in ("insertion", "suppression", "modification"):
+                    cx.exec_driver_sql(f"DROP TRIGGER IF EXISTS {fts}_{suffixe}")
+                cx.exec_driver_sql(f"UPDATE {table} SET recherche = sans_accents({expression}) WHERE recherche IS NULL")
+                cx.exec_driver_sql(
+                    f"CREATE VIRTUAL TABLE {fts} USING fts5(recherche, content='{table}', content_rowid='id', tokenize='trigram')"
+                )
+                cx.exec_driver_sql(f"INSERT INTO {fts}({fts}) VALUES ('rebuild')")
+            cx.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS {fts}_insertion AFTER INSERT ON {table} BEGIN
+                INSERT INTO {fts}(rowid, recherche) VALUES (new.id, new.recherche); END""")
+            cx.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS {fts}_suppression AFTER DELETE ON {table} BEGIN
+                INSERT INTO {fts}({fts}, rowid, recherche) VALUES ('delete', old.id, old.recherche); END""")
+            cx.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS {fts}_modification AFTER UPDATE OF recherche ON {table} BEGIN
+                INSERT INTO {fts}({fts}, rowid, recherche) VALUES ('delete', old.id, old.recherche);
+                INSERT INTO {fts}(rowid, recherche) VALUES (new.id, new.recherche); END""")
+            # Index incohérent (ex. démarrage interrompu au milieu de la migration) : on le reconstruit,
+            # AVANT l'UPDATE ci-dessous qui suppose que chaque ligne est bien dans l'index
+            # (l'index tient une ligne par élément dans {fts}_docsize : un nombre différent trahit des lignes absentes)
+            nb_indexees = cx.exec_driver_sql(f"SELECT count(*) FROM {fts}_docsize").scalar()
+            nb_lignes = cx.exec_driver_sql(f"SELECT count(*) FROM {table}").scalar()
+            try:
+                cx.exec_driver_sql(f"INSERT INTO {fts}({fts}) VALUES ('integrity-check')")
+                coherent = nb_indexees == nb_lignes
+            except Exception:
+                coherent = False
+            if not coherent:
+                cx.exec_driver_sql(f"INSERT INTO {fts}({fts}) VALUES ('rebuild')")
+            # Lignes insérées sans passer par l'ORM (init_bdd.sql, imports en masse) : texte calculé en SQL.
+            # Les déclencheurs mettent l'index à jour (ces lignes y sont déjà, avec un texte vide).
+            cx.exec_driver_sql(f"UPDATE {table} SET recherche = sans_accents({expression}) WHERE recherche IS NULL")
+
+
+def ids_par_nom(modele, texte):
+    """Sous-requête des identifiants de ce modèle dont le nom contient le texte (sans tenir compte des accents ni de la casse).
+
+    3 caractères ou plus : index FTS5 en trigrammes, qui va directement aux lignes concernées.
+    Moins de 3 caractères (impossible en trigrammes) : la colonne « recherche » est parcourue avec LIKE.
+    """
+    texte = sans_accents(texte.strip())
+    if len(texte) >= 3:
+        fts = f"recherche_{modele.__tablename__}"
+        phrase = '"' + texte.replace('"', '""') + '"'  # une seule « phrase » : le texte doit apparaître tel quel
+        return text(f"SELECT rowid FROM {fts} WHERE {fts} MATCH :phrase").bindparams(
+            bindparam("phrase", phrase, unique=True)  # plusieurs filtres dans la même requête : noms distincts
+        ).columns(column("rowid"))
+    return select(modele.id).where(modele.recherche.contains(texte, autoescape=True))
+
 
 TACHES_PAR_COLONNE = 10
 
@@ -153,25 +204,15 @@ def taches_filtrees(statut, client="", projet="", intervenant="", offset=0):
         selectinload(Tache.projet).selectinload(Projet.client),
         selectinload(Tache.intervenant),
     )
-    # Recherche insensible à la casse et aux accents, comme l'ancien filtre JavaScript
-    if client:
-        nom_client = func.sans_accents(Client.company_name)
-        query = query.filter(
-            Tache.projet.has(
-                Projet.client.has(nom_client.contains(sans_accents(client)))
-            )
-        )
-    if projet:
-        query = query.filter(
-            Tache.projet.has(
-                func.sans_accents(Projet.name).contains(sans_accents(projet))
-            )
-        )
-    if intervenant:
-        nom_complet = func.sans_accents(Intervenant.prenom + " " + Intervenant.nom)
-        query = query.filter(
-            Tache.intervenant.has(nom_complet.contains(sans_accents(intervenant)))
-        )
+    # Recherche insensible à la casse et aux accents : on trouve d'abord les clients / projets / intervenants
+    # correspondants (index de recherche), puis leurs tâches
+    if client.strip():
+        projets_du_client = select(Projet.id).where(Projet.client_id.in_(ids_par_nom(Client, client)))
+        query = query.filter(Tache.projet_id.in_(projets_du_client))
+    if projet.strip():
+        query = query.filter(Tache.projet_id.in_(ids_par_nom(Projet, projet)))
+    if intervenant.strip():
+        query = query.filter(Tache.intervenant_id.in_(ids_par_nom(Intervenant, intervenant)))
     # Une tâche de plus que nécessaire pour savoir s'il faut afficher le bouton « Afficher plus »
     taches = (
         # Échéance la plus proche en premier, tâches sans échéance à la fin
@@ -205,9 +246,10 @@ def home():
 
 
 SUGGESTIONS = {
-    # modèle : (identifiant, texte affiché et recherché)
-    "projets": (Projet.id, Projet.name),
-    "intervenants": (Intervenant.id, Intervenant.prenom + " " + Intervenant.nom),
+    # nom dans l'URL : (modèle, texte affiché)
+    "projets": (Projet, Projet.name),
+    "clients": (Client, Client.company_name),
+    "intervenants": (Intervenant, Intervenant.prenom + " " + Intervenant.nom),
 }
 
 
@@ -217,14 +259,14 @@ def suggestions(modele):
     """Suggestions des champs de recherche : 10 résultats au plus, seulement l'identifiant et le nom."""
     if modele not in SUGGESTIONS:
         abort(404)
-    texte = sans_accents(request.args.get("q", "").strip())
+    texte = request.args.get("q", "").strip()
     if len(texte) < 2:
         return jsonify([])
-    identifiant, nom = SUGGESTIONS[modele]
+    classe, nom = SUGGESTIONS[modele]
     # Colonnes seules (pas d'objets ORM) : on n'affiche que l'identifiant et le nom
     lignes = db.session.execute(
-        select(identifiant, nom)
-        .where(func.sans_accents(nom).contains(texte, autoescape=True))
+        select(classe.id, nom)
+        .where(classe.id.in_(ids_par_nom(classe, texte)))
         .order_by(nom)
         .limit(10)
     ).all()
@@ -689,8 +731,11 @@ def supprimer_element(nom_modele, element_id):
 @auth_role("member")
 def read_client():
     query = Client.query.order_by(Client.id)
+    nom = request.args.get("NomEntreprise", "").strip()
+    if nom:
+        query = query.filter(Client.id.in_(ids_par_nom(Client, nom)))
+    # Ville, code postal, secteur : peu utilisés, sur une petite table, la recherche ligne par ligne suffit
     for parametre, colonne in (
-        ("NomEntreprise", Client.company_name),
         ("Ville", Client.city),
         ("CodePostal", Client.zip_code),
         ("Secteur", Client.activity_sector),
@@ -874,16 +919,17 @@ def read_projets():
         selectinload(Projet.client),
         selectinload(Projet.intervenants).selectinload(Projet_Intervenant.intervenant),
     ).order_by(Projet.id)
-    query = filtre_texte(query, Projet.name, request.args.get("nom", ""))
+    nom = request.args.get("nom", "").strip()
+    if nom:
+        query = query.filter(Projet.id.in_(ids_par_nom(Projet, nom)))
     query = filtre_texte(query, Projet.status, request.args.get("statut", ""))
     client = request.args.get("client", "").strip()
     if client:
-        query = query.filter(Projet.client.has(func.sans_accents(Client.company_name).contains(sans_accents(client))))
+        query = query.filter(Projet.client_id.in_(ids_par_nom(Client, client)))
     intervenant = request.args.get("intervenant", type=int)
     if intervenant:
         query = query.filter(Projet.intervenants.any(Projet_Intervenant.intervenant_id == intervenant))
-    # Liste complète des intervenants : uniquement pour le menu du filtre « Intervenant »
-    return liste_paginee(query, "projets.html", "_lignes_projets.html", intervenants=Intervenant.query.all())
+    return liste_paginee(query, "projets.html", "_lignes_projets.html")
 
 
 @app.route("/projets/add", methods=["GET", "POST"])
@@ -937,7 +983,7 @@ def edit_projet(projet_id):
             projet.description = form.description.data
             projet.start_date = form.start_date.data
             projet.end_date = form.end_date.data
-            form.status = form.status.data
+            projet.status = form.status.data
             Projet_Intervenant.query.filter_by(projet_id=projet.id).delete()
             projet.competences_requises = []
             for entry in form.competences.entries:

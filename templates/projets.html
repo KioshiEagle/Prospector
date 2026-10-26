@@ -77,12 +77,11 @@
 <template id="tpl-intervenant">
     <div class="filter-row d-flex align-items-center gap-2 mb-2 p-2 border rounded bg-light">
         <span class="label fw-bold">Intervenant :</span>
-        <select class="form-select form-select-sm input-select" style="width: 200px;">
-            <option value="">Tout</option>
-            {% for i in intervenants %}
-                <option value="{{ i.id }}">{{ i.prenom }} {{ i.nom }}</option>
-            {% endfor %}
-        </select>
+        <div style="width: 200px;">
+            <input type="text" class="form-control form-control-sm" placeholder="Tapez un nom…" autocomplete="off"
+                   data-suggestions="{{ url_for('suggestions', modele='intervenants') }}">
+            <input type="hidden" class="input-identifiant">
+        </div>
         <button class="btn-remove ms-auto text-danger fw-bold border-0 bg-transparent">×</button>
     </div>
 </template>
@@ -115,7 +114,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const filtrer = listePaginee(function() {
         const params = new URLSearchParams();
         document.querySelectorAll('.filter-row').forEach(filter => {
-            const valeur = filter.querySelector('input, select').value.trim();
+            // Filtre intervenant : on envoie l'identifiant choisi (champ caché), pas le texte tapé
+            const champ = filter.querySelector('.input-identifiant') || filter.querySelector('input, select');
+            const valeur = champ.value.trim();
             if (valeur) params.set(filter.dataset.filterType, valeur);
         });
         return params;
@@ -161,7 +162,14 @@ document.addEventListener('DOMContentLoaded', function() {
             applyFilters();
         });
 
-        row.querySelector('input, select').addEventListener('input', applyFilters);
+        const champ = row.querySelector('input, select');
+        if (type === 'intervenant') {
+            // Le filtre s'applique quand une suggestion est choisie, ou quand on efface le champ
+            champSuggestions(champ, row.querySelector('.input-identifiant'), applyFilters);
+            champ.addEventListener('input', () => { if (champ.value === '') applyFilters(); });
+        } else {
+            champ.addEventListener('input', applyFilters);
+        }
 
         containerFilters.appendChild(row);
         applyFilters();

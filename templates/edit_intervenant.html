@@ -55,7 +55,7 @@
                             {{ subform.csrf_token }}
                             <div class="col-md-6">
                                 <label for="{{ subform.competence_id.id }}" class="form-label small">Compétence</label>
-                                {{ subform.competence_id(class="form-select", choices=form.all_competences) }}
+                                {{ subform.competence_id(class="form-select js-filtrable", choices=form.all_competences) }}
                             </div>
                             <div class="col-md-4">
                                 {{ subform.niveau_competence.label(class="form-label small", for=subform.niveau_competence.id) }}
@@ -140,7 +140,7 @@
     <div id="competences-template" class="subform-entry row align-items-end mb-2 border-bottom pb-2">
         <div class="col-md-6">
             <label class="form-label small">Compétence</label>
-            <select class="form-select" name="competences-__index__-competence_id">
+            <select class="form-select js-filtrable" name="competences-__index__-competence_id">
                 {% for id, name in form.all_competences %}
                     <option value="{{ id }}">{{ name }}</option>
                 {% endfor %}
@@ -232,6 +232,7 @@
             
             newRow.innerHTML = newRow.innerHTML.replace(/__index__/g, newIndex);
             list.appendChild(newRow);
+            newRow.querySelectorAll('select.js-filtrable').forEach(menuFiltrable);
         }
 
         function removeForm(button) {
@@ -244,6 +245,11 @@
                 updateIndices(prefix);
             }
         }
+
+        // Compétences : menus filtrables (sauf les lignes modèles, qui sont clonées pour ajouter une ligne)
+        document.querySelectorAll('select.js-filtrable').forEach(select => {
+            if (!select.closest('[id$="-template"]')) menuFiltrable(select);
+        });
 
         document.querySelectorAll('.js-add-form').forEach(button => {
             button.addEventListener('click', () => addForm(button.dataset.prefix));

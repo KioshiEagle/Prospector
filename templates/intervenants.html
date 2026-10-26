@@ -226,6 +226,9 @@ document.addEventListener('DOMContentLoaded', function() {
         if (type === 'competence') {
             const containerCriteria = row.querySelector('.comp-container');
             const btnAddCrit = row.querySelector('.btn-add-crit');
+            // Copie intacte d'une ligne de critère, prise AVANT d'y activer le menu filtrable :
+            // cloner un menu déjà transformé par Tom Select donnerait un menu cassé
+            const modeleCritere = row.querySelector('.comp-criteria-row').cloneNode(true);
 
             function updateCompetenceOptions() {
                 const allSelects = containerCriteria.querySelectorAll('.input-comp-id');
@@ -244,6 +247,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             opt.style.display = '';
                         }
                     });
+                    synchroniserOptions(select);  // reporte les options désactivées dans le menu filtrable
                 });
 
                 allRows.forEach(row => {
@@ -289,20 +293,18 @@ document.addEventListener('DOMContentLoaded', function() {
             updateCompetenceOptions();
 
             btnAddCrit.addEventListener('click', function() {
-                const firstRow = row.querySelector('.comp-criteria-row');
-                const newRow = firstRow.cloneNode(true);
-                newRow.querySelector('.input-comp-level').value = 1;
-                const select = newRow.querySelector('.input-comp-id');
-                select.selectedIndex = 0;
-                select.querySelectorAll('option').forEach(o => { o.disabled = false; o.style.display = ''; });
+                const newRow = modeleCritere.cloneNode(true);
                 containerCriteria.appendChild(newRow);
                 attachEvents(newRow);
+                menuFiltrable(newRow.querySelector('.input-comp-id'));
                 updateCompetenceOptions();
                 applyFilters();
             });
         }
 
         containerFilters.appendChild(row);
+        // Une fois la ligne dans la page : menu filtrable pour le choix de la compétence (200 options)
+        row.querySelectorAll('.input-comp-id').forEach(menuFiltrable);
 
         document.addEventListener('click', function() {
             document.querySelectorAll('.custom-multiselect.open').forEach(d => d.classList.remove('open'));
