@@ -24,6 +24,7 @@ from flask_migrate import Migrate
 from jinja2 import TemplateNotFound
 from sqlalchemy import bindparam, column, event, func, literal_column, select, text, union_all
 from sqlalchemy.orm import selectinload
+from flask_sqlalchemy.pagination import Pagination
 
 from auth import auth
 from decorateurs import auth_role
@@ -247,6 +248,12 @@ with un_seul_processus_a_la_fois(), app.app_context():
             migration_terminee("compteurs")
 
 
+def compteurs(*noms):
+    """Plusieurs compteurs en une seule requête : {nom: valeur}."""
+    valeurs = dict(db.session.execute(select(Compteur.nom, Compteur.valeur).where(Compteur.nom.in_(noms))).all())
+    return {nom: valeurs.get(nom, 0) for nom in noms}
+
+
 def compteur(nom):
     """Valeur d'un compteur de la table « compteurs » (nombre de clients, de tâches « doing »...), sans rien compter."""
     return db.session.execute(select(Compteur.valeur).where(Compteur.nom == nom)).scalar() or 0
@@ -391,16 +398,32 @@ def colonnes_kanban(statuts=STATUTS, client="", projet="", intervenant="", offse
             .subquery()
         ))
     ids_taches = db.session.scalars(union_all(*colonnes) if len(colonnes) > 1 else colonnes[0]).all()
-    taches = Tache.query.options(
-        # Charge projets, clients et intervenants des cartes en 3 requêtes au lieu d'une par carte
-        selectinload(Tache.projet).selectinload(Projet.client),
-        selectinload(Tache.intervenant),
-    ).filter(Tache.id.in_(ids_taches)).all()
+    # Cartes en colonnes seules (une requête, pas d'objets ORM) : la tâche, le nom de son projet et son intervenant.
+    # _taches.html lit t.projet.name ou t.intervenant.prenom de la même façon sur un dict que sur un objet.
+    lignes = db.session.execute(
+        select(
+            Tache.id, Tache.name, Tache.description, Tache.end_date, Tache.status, Tache.projet_id, Tache.intervenant_id,
+            Projet.id.label("projet_trouve"), Projet.name.label("projet_nom"),
+            Intervenant.id.label("intervenant_trouve"), Intervenant.prenom, Intervenant.nom,
+        )
+        .outerjoin(Projet, Tache.projet_id == Projet.id)
+        .outerjoin(Intervenant, Tache.intervenant_id == Intervenant.id)
+        .where(Tache.id.in_(ids_taches))
+    ).mappings()
+    taches = [
+        {
+            "id": l["id"], "name": l["name"], "description": l["description"], "end_date": l["end_date"],
+            "status": l["status"], "projet_id": l["projet_id"], "intervenant_id": l["intervenant_id"],
+            "projet": {"name": l["projet_nom"]} if l["projet_trouve"] is not None else None,
+            "intervenant": {"prenom": l["prenom"], "nom": l["nom"]} if l["intervenant_trouve"] is not None else None,
+        }
+        for l in lignes
+    ]
     # Échéance la plus proche en premier, tâches sans échéance à la fin (même ordre que dans chaque colonne SQL)
-    taches.sort(key=lambda t: (t.end_date is None, t.end_date or date.min, t.id))
+    taches.sort(key=lambda t: (t["end_date"] is None, t["end_date"] or date.min, t["id"]))
     par_statut = {statut: [] for statut in statuts}
     for tache in taches:
-        par_statut[tache.status].append(tache)
+        par_statut[tache["status"]].append(tache)
     return {
         statut: (liste[:TACHES_PAR_COLONNE], len(liste) > TACHES_PAR_COLONNE)
         for statut, liste in par_statut.items()
@@ -413,11 +436,12 @@ def home():
     if current_user.is_authenticated:
         # Plus de listes complètes : les champs projet / intervenant des modales interrogent /suggestions
         # Compteurs tenus à jour par la base : aucun parcours de table, même avec des millions de lignes
+        valeurs = compteurs("clients", "projets", "intervenants", "taches:doing")
         stats = {
-            "clients": compteur("clients"),
-            "projets": compteur("projets"),
-            "intervenants": compteur("intervenants"),
-            "taches_doing": compteur("taches:doing"),
+            "clients": valeurs["clients"],
+            "projets": valeurs["projets"],
+            "intervenants": valeurs["intervenants"],
+            "taches_doing": valeurs["taches:doing"],
         }
         return render_template(
             "dashboard.html",
@@ -586,16 +610,45 @@ def rgpd():
 ELEMENTS_PAR_PAGE = 50
 
 
-def paginer(query, page, total=None):
+class PageDeLignes(Pagination):
+    """Pagination de Flask-SQLAlchemy (mêmes numéros de page, même iter_pages) pour une requête en colonnes seules.
+
+    Chaque élément est un dict : pas d'objets ORM, dont la création coûtait l'essentiel du temps des listes
+    (×4,5 mesuré sur /intervenant). Les gabarits lisent p.nom ou p.client.nom de la même façon sur un dict.
+    completer(lignes) ajoute aux lignes de la page ce qui vient d'autres tables (compétences, intervenants...).
+    """
+
+    def _query_items(self):
+        requete = self._query_args["requete"].limit(self.per_page).offset(self._query_offset)
+        lignes = [dict(ligne) for ligne in db.session.execute(requete).mappings()]
+        completer = self._query_args.get("completer")
+        if completer and lignes:
+            completer(lignes)
+        return lignes
+
+    def _query_count(self):
+        return db.session.scalar(select(func.count()).select_from(self._query_args["requete"].order_by(None).subquery()))
+
+
+def paginer(requete, page, total=None, completer=None):
     """Une page de la requête. Si le total est déjà connu (compteur), on évite le COUNT(*) qui parcourt toute la table."""
-    if total is None:
-        return query.paginate(page=page, per_page=ELEMENTS_PAR_PAGE, error_out=False)
-    pagination = query.paginate(page=page, per_page=ELEMENTS_PAR_PAGE, error_out=False, count=False)
-    pagination.total = total
+    pagination = PageDeLignes(page=page, per_page=ELEMENTS_PAR_PAGE, error_out=False, count=total is None,
+                              requete=requete, completer=completer)
+    if total is not None:
+        pagination.total = total
     return pagination
 
 
-def liste_paginee(query, gabarit, gabarit_lignes, total_sans_filtre=None, **contexte):
+def rattacher(lignes, nom, requete, element):
+    """Ajoute à chaque ligne la liste `nom` de ses éléments liés : requete donne (id de la ligne, colonnes...)."""
+    par_id = {ligne["id"]: ligne for ligne in lignes}
+    for ligne in lignes:
+        ligne[nom] = []
+    for id_ligne, *colonnes in db.session.execute(requete.where(requete.selected_columns[0].in_(par_id))):
+        par_id[id_ligne][nom].append(element(*colonnes))
+
+
+def liste_paginee(requete, gabarit, gabarit_lignes, total_sans_filtre=None, completer=None, **contexte):
     """Une page d'une liste : la page complète, ou seulement ses lignes et sa pagination (JSON)
     quand le JavaScript la demande avec ?partiel=1 (filtres, changement de page).
 
@@ -604,7 +657,7 @@ def liste_paginee(query, gabarit, gabarit_lignes, total_sans_filtre=None, **cont
     """
     contexte["filtre_actif"] = any(cle not in ("page", "partiel") for cle in request.args)
     total = None if contexte["filtre_actif"] else total_sans_filtre
-    contexte["pagination"] = paginer(query, request.args.get("page", 1, type=int), total)
+    contexte["pagination"] = paginer(requete, request.args.get("page", 1, type=int), total, completer)
     if request.args.get("partiel"):
         return jsonify(
             lignes=render_template(gabarit_lignes, **contexte),
@@ -622,12 +675,9 @@ def filtre_texte(query, colonne, valeur):
 @app.route("/intervenant")
 @auth_role("member")
 def read_intervenants():
-    # Compétences et documents chargés en une requête chacun pour les intervenants de la page
-    query = Intervenant.query.options(
-        selectinload(Intervenant.competences).selectinload(
-            Intervenant_Competence.competence
-        ),
-        selectinload(Intervenant.documents),
+    # Colonnes seules ; compétences et documents ajoutés ensuite pour les seuls intervenants de la page
+    query = select(
+        Intervenant.id, Intervenant.nom, Intervenant.prenom, Intervenant.email, Intervenant.statut
     ).order_by(Intervenant.id)
     # Filtre statut : liste des statuts cochés (vide = aucun intervenant)
     statuts = request.args.get("statuts")
@@ -654,18 +704,47 @@ def read_intervenants():
     ]
     return liste_paginee(
         query, "intervenants.html", "_lignes_intervenants.html",
-        total_sans_filtre=compteur("intervenants"), liste_competences=competences,
+        total_sans_filtre=compteur("intervenants"), completer=completer_intervenants, liste_competences=competences,
     )
+
+
+def completer_intervenants(lignes):
+    """Compétences (nom, niveau) et documents des intervenants d'une page de la liste, en une requête chacun."""
+    rattacher(lignes, "competences", select(
+        Intervenant_Competence.intervenant_id, Competence.name, Intervenant_Competence.niveau_competence
+    ).join(Competence, Competence.id == Intervenant_Competence.competence_id)
+     .order_by(Intervenant_Competence.intervenant_id, Intervenant_Competence.competence_id),
+        lambda nom, niveau: {"competence": {"name": nom}, "niveau_competence": niveau})
+    rattacher(lignes, "documents", select(Intervenant_Document.intervenant_id, Intervenant_Document.document_id),
+              lambda document_id: document_id)
 
 
 @app.route("/intervenant/<int:intervenant_id>")
 @auth_role("member")
 def intervenant_profile(intervenant_id):
-    intervenant = Intervenant.query.options(
-        selectinload(Intervenant.competences).selectinload(Intervenant_Competence.competence),
-        selectinload(Intervenant.portfolios).selectinload(Intervenant_Portfolio.portfolio),
-        selectinload(Intervenant.documents).selectinload(Intervenant_Document.document),
-    ).get_or_404(intervenant_id)
+    # Colonnes seules : la fiche, puis ses compétences, portfolios et documents (une requête chacun)
+    ligne = db.session.execute(select(
+        Intervenant.id, Intervenant.nom, Intervenant.prenom, Intervenant.email, Intervenant.phone, Intervenant.statut,
+        Intervenant.school_year, Intervenant.major, Intervenant.disponibilite,
+    ).where(Intervenant.id == intervenant_id)).mappings().first()
+    if ligne is None:
+        abort(404)
+    intervenant = dict(ligne)
+    rattacher([intervenant], "competences", select(
+        Intervenant_Competence.intervenant_id, Competence.name, Intervenant_Competence.niveau_competence
+    ).join(Competence, Competence.id == Intervenant_Competence.competence_id)
+     .order_by(Intervenant_Competence.competence_id),
+        lambda nom, niveau: {"competence": {"name": nom}, "niveau_competence": niveau})
+    rattacher([intervenant], "portfolios", select(
+        Intervenant_Portfolio.intervenant_id, Portfolio.name, Intervenant_Portfolio.url
+    ).join(Portfolio, Portfolio.id == Intervenant_Portfolio.portfolio_id)
+     .order_by(Intervenant_Portfolio.portfolio_id),
+        lambda nom, url: {"portfolio": {"name": nom}, "url": url})
+    rattacher([intervenant], "documents", select(
+        Intervenant_Document.intervenant_id, Document.name, Intervenant_Document.filename
+    ).join(Document, Document.id == Intervenant_Document.document_id)
+     .order_by(Intervenant_Document.document_id),
+        lambda nom, fichier: {"document": {"name": nom}, "filename": fichier})
     return render_template("intervenant_profile.html", intervenant=intervenant)
 
 
@@ -797,7 +876,9 @@ def lister_elements(nom_modele):
     Modele = MODELES_DISPONIBLES.get(nom_modele)
     if not Modele:
         abort(404)
-    elements = Modele.query.all()
+    # Colonnes seules (2 000 compétences au ×10), dans l'ordre des identifiants comme avant
+    # (sans ORDER BY, SQLite lirait l'index unique sur le nom : ordre alphabétique)
+    elements = db.session.execute(select(Modele.id, Modele.name).order_by(Modele.id)).mappings().all()
     titre = f"Gestion des {nom_modele.capitalize()}s"
     return render_template(
         "list_items.html", elements=elements, nom_modele=nom_modele, titre=titre
@@ -865,7 +946,6 @@ def import_intervenant():
 @app.route("/intervenant/export")
 @auth_role("member")
 def export_intervenant():
-    intervenants = Intervenant.query.all()
     output = io.StringIO()
     output.write("\ufeff")
     ecriture = csv.writer(output, delimiter=";")
@@ -881,19 +961,8 @@ def export_intervenant():
     ]
     ecriture.writerow(categories)
 
-    for i in intervenants:
-        ecriture.writerow(
-            [
-                i.nom,
-                i.prenom,
-                i.email,
-                i.phone,
-                i.statut,
-                i.school_year,
-                i.major,
-                i.disponibilite,
-            ]
-        )
+    # Colonnes seules, dans l'ordre de la table : pas un objet ORM par ligne (200 000 au ×10)
+    ecriture.writerows(db.session.execute(select(*(getattr(Intervenant, c) for c in categories))))
 
     output.seek(0)
     reponse = make_response(output.getvalue())
@@ -948,7 +1017,10 @@ def supprimer_element(nom_modele, element_id):
 @app.route("/client")
 @auth_role("member")
 def read_client():
-    query = Client.query.order_by(Client.id)
+    query = select(
+        Client.id, Client.company_name, Client.contact_name, Client.email, Client.phone, Client.address,
+        Client.city, Client.zip_code, Client.activity_sector, Client.website,
+    ).order_by(Client.id)
     nom = request.args.get("NomEntreprise", "").strip()
     if nom:
         query = query.filter(Client.id.in_(ids_par_nom(Client, nom)))
@@ -1075,7 +1147,6 @@ def import_client():
 @app.route("/client/export")
 @auth_role("member")
 def export_client():
-    client = Client.query.all()
     output = io.StringIO()
     output.write("\ufeff")
     ecriture = csv.writer(output, delimiter=";")
@@ -1091,20 +1162,8 @@ def export_client():
         "website",
     ]
     ecriture.writerow(categories)
-    for client in client:
-        ecriture.writerow(
-            [
-                client.company_name,
-                client.contact_name,
-                client.email,
-                client.phone,
-                client.address,
-                client.city,
-                client.zip_code,
-                client.activity_sector,
-                client.website,
-            ]
-        )
+    # Colonnes seules, dans l'ordre de la table : pas un objet ORM par ligne
+    ecriture.writerows(db.session.execute(select(*(getattr(Client, c) for c in categories))))
     output.seek(0)
     reponse = make_response(output.getvalue())
     reponse.headers["Content-Disposition"] = "attachment; filename=export_clients.csv"
@@ -1130,10 +1189,13 @@ def profile_client(id):
     # (un gros client peut avoir des milliers de projets et d'interactions)
     listes = {
         "projets": lambda: paginer(
-            Projet.query.filter_by(client_id=client.id).order_by(Projet.id), request.args.get("page_projets", 1, type=int)
+            select(Projet.id, Projet.name, Projet.description, Projet.status)
+            .where(Projet.client_id == client.id).order_by(Projet.id),
+            request.args.get("page_projets", 1, type=int),
         ),
         "interactions": lambda: paginer(
-            Interaction.query.filter_by(client_id=client.id).order_by(Interaction.id),
+            select(Interaction.id, Interaction.content, Interaction.date)
+            .where(Interaction.client_id == client.id).order_by(Interaction.id),
             request.args.get("page_interactions", 1, type=int),
         ),
     }
@@ -1153,11 +1215,10 @@ def profile_client(id):
 @app.route("/projets")
 @auth_role("member")
 def read_projets():
-    # Client et intervenants des projets de la page chargés en une requête chacun
-    query = Projet.query.options(
-        selectinload(Projet.client),
-        selectinload(Projet.intervenants).selectinload(Projet_Intervenant.intervenant),
-    ).order_by(Projet.id)
+    # Colonnes seules, avec le nom du client ; intervenants ajoutés ensuite pour les seuls projets de la page
+    query = select(
+        Projet.id, Projet.name, Projet.description, Projet.status, Client.company_name.label("client_nom")
+    ).join(Client, Client.id == Projet.client_id).order_by(Projet.id)
     nom = request.args.get("nom", "").strip()
     if nom:
         query = query.filter(Projet.id.in_(ids_par_nom(Projet, nom)))
@@ -1168,7 +1229,19 @@ def read_projets():
     intervenant = request.args.get("intervenant", type=int)
     if intervenant:
         query = query.filter(Projet.intervenants.any(Projet_Intervenant.intervenant_id == intervenant))
-    return liste_paginee(query, "projets.html", "_lignes_projets.html", total_sans_filtre=compteur("projets"))
+    return liste_paginee(query, "projets.html", "_lignes_projets.html", total_sans_filtre=compteur("projets"),
+                         completer=completer_projets)
+
+
+def completer_projets(lignes):
+    """Client (son nom) et intervenants des projets d'une page de la liste."""
+    for ligne in lignes:
+        ligne["client"] = {"company_name": ligne.pop("client_nom")}
+    rattacher(lignes, "intervenants", select(
+        Projet_Intervenant.projet_id, Intervenant.prenom, Intervenant.nom
+    ).join(Intervenant, Intervenant.id == Projet_Intervenant.intervenant_id)
+     .order_by(Projet_Intervenant.projet_id, Projet_Intervenant.intervenant_id),
+        lambda prenom, nom: {"intervenant": {"prenom": prenom, "nom": nom}})
 
 
 @app.route("/projets/add", methods=["GET", "POST"])
@@ -1272,7 +1345,23 @@ def delete_projet(projet_id):
 @app.route("/projet/profile/<int:id>")
 @auth_role("member")
 def profile_projet(id):
-    projet = Projet.query.get_or_404(id)
+    # Colonnes seules : le projet et son client (une requête), puis ses intervenants
+    ligne = db.session.execute(select(
+        Projet.id, Projet.name, Projet.description, Projet.status, Projet.start_date, Projet.end_date,
+        Client.id.label("client_id"), Client.company_name, Client.contact_name,
+    ).outerjoin(Client, Client.id == Projet.client_id).where(Projet.id == id)).mappings().first()
+    if ligne is None:
+        abort(404)
+    projet = {cle: ligne[cle] for cle in ("id", "name", "description", "status", "start_date", "end_date")}
+    projet["client"] = (
+        {"id": ligne["client_id"], "company_name": ligne["company_name"], "contact_name": ligne["contact_name"]}
+        if ligne["client_id"] is not None else None
+    )
+    rattacher([projet], "intervenants", select(
+        Projet_Intervenant.projet_id, Intervenant.id, Intervenant.prenom, Intervenant.nom, Intervenant.major
+    ).join(Intervenant, Intervenant.id == Projet_Intervenant.intervenant_id)
+     .order_by(Projet_Intervenant.intervenant_id),
+        lambda id_, prenom, nom, major: {"intervenant": {"id": id_, "prenom": prenom, "nom": nom, "major": major}})
     return render_template("projet_profile.html", projet=projet)
 
 
@@ -1398,7 +1487,6 @@ def import_projet():
 @app.route("/projets/export")
 @auth_role("member")
 def export_projet():
-    projets = Projet.query.all()
     output = io.StringIO()
     output.write("\ufeff")
     ecriture = csv.writer(output, delimiter=";")
@@ -1413,10 +1501,8 @@ def export_projet():
     ]
     ecriture.writerow(categories)
 
-    for p in projets:
-        ecriture.writerow(
-            [p.name, p.client_id, p.description, p.start_date, p.end_date, p.status]
-        )
+    # Colonnes seules, dans l'ordre de la table : pas un objet ORM par ligne
+    ecriture.writerows(db.session.execute(select(*(getattr(Projet, c) for c in categories))))
 
     output.seek(0)
     reponse = make_response(output.getvalue())
