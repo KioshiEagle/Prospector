@@ -1,0 +1,12 @@
+{# Projets d'un client (page courante) : utilisé par client_profile.html et par ?partiel=projets #}
+{% for p in pagination.items %}
+    <a href="{{ url_for('profile_projet', id=p.id) }}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
+        <div>
+            <h6 class="mb-1 text-primary">{{ p.name }}</h6>
+            <small class="text-muted">{{ p.description[:60] }}...</small>
+        </div>
+        <span class="badge bg-light text-dark border">{{ p.status }}</span>
+    </a>
+{% else %}
+    <p class="text-muted text-center py-3 mb-0">Aucun projet pour ce client.</p>
+{% endfor %}

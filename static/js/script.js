@@ -106,16 +106,19 @@ function champSuggestionsMultiple(texte, temporaire, conteneur, nomChamp) {
 // Listes paginées côté serveur (intervenants, projets, clients).
 // construireFiltres() renvoie les filtres actifs (URLSearchParams) ; on recharge alors uniquement les lignes
 // (#lignes) et la pagination (#pagination). Renvoie la fonction à appeler quand un filtre change.
-function listePaginee(construireFiltres) {
-    const lignes = document.getElementById('lignes');
-    const pagination = document.getElementById('pagination');
+// options (pour plusieurs listes sur une même page, ex. la fiche client) : identifiants des blocs « lignes » et
+// « pagination », nom du paramètre de numéro de page, et valeur de « partiel » qui désigne la liste au serveur.
+function listePaginee(construireFiltres, options) {
+    const o = Object.assign({ lignes: 'lignes', pagination: 'pagination', page: 'page', partiel: '1' }, options);
+    const lignes = document.getElementById(o.lignes);
+    const pagination = document.getElementById(o.pagination);
     let attente;
     let derniereDemande = 0;
 
     function charger(page) {
         const params = construireFiltres();
-        params.set('page', page);
-        params.set('partiel', '1');
+        params.set(o.page, page);
+        params.set('partiel', o.partiel);
         const numero = ++derniereDemande;
         fetch(window.location.pathname + '?' + params)
             .then(r => r.json())

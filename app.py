@@ -110,10 +110,15 @@ MODELES_DISPONIBLES = {
 
 with app.app_context():
     db.create_all()
-    # create_all() ne crée les index qu'avec les nouvelles tables : on ajoute ceux qui manquent aux tables existantes
+    # create_all() ne crée les index qu'avec les nouvelles tables : on ajoute ceux qui manquent aux tables existantes.
+    # On compare les noms nous-mêmes : checkfirst=True ne reconnaît pas les index sur une expression (upper(trim(...)))
+    # et tenterait de les recréer à chaque démarrage.
+    with db.engine.connect() as cx:
+        index_existants = {nom for (nom,) in cx.exec_driver_sql("SELECT name FROM sqlite_master WHERE type = 'index'")}
     for table in db.metadata.tables.values():
         for index in table.indexes:
-            index.create(db.engine, checkfirst=True)
+            if index.name not in index_existants:
+                index.create(db.engine)
     sql_filename = "init_bdd.sql"
     try:
         with open(sql_filename, "r", encoding="utf-8") as file:
@@ -133,46 +138,75 @@ with app.app_context():
     except Exception:
         pass
 
-    # Recherche par nom : colonne « recherche » + index plein texte FTS5 en trigrammes, tenu à jour par des déclencheurs
+    # Migrations du démarrage. Chacune n'est faite qu'une fois : elle est notée dans la table « migrations »
+    # en DERNIÈRE instruction. Interrompue, elle est refaite entièrement au démarrage suivant (toutes ses
+    # étapes peuvent être rejouées sans risque). Un démarrage normal ne parcourt donc aucune table.
     with db.engine.begin() as cx:
+
+        def migration_a_faire(nom):
+            return cx.exec_driver_sql("SELECT 1 FROM migrations WHERE nom = ?", (nom,)).first() is None
+
+        def migration_terminee(nom):
+            cx.exec_driver_sql("INSERT OR IGNORE INTO migrations (nom) VALUES (?)", (nom,))
+
+        # Recherche par nom : colonne « recherche » + index plein texte FTS5 en trigrammes, tenu à jour par des déclencheurs
         for modele, (_, expression) in TEXTE_DE_RECHERCHE.items():
             table = modele.__tablename__
             fts = f"recherche_{table}"
-            colonnes = [c[1] for c in cx.exec_driver_sql(f"PRAGMA table_info({table})")]
-            if "recherche" not in colonnes:  # base créée avant l'ajout de la colonne
-                cx.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN recherche TEXT")
-            if cx.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE name = ?", (fts,)).first() is None:
-                # Ordre important : remplir la colonne AVANT de créer les déclencheurs. Sinon, l'UPDATE ferait retirer
-                # de l'index FTS des lignes qui n'y sont pas encore, ce que FTS5 signale comme une base corrompue.
-                for suffixe in ("insertion", "suppression", "modification"):
-                    cx.exec_driver_sql(f"DROP TRIGGER IF EXISTS {fts}_{suffixe}")
-                cx.exec_driver_sql(f"UPDATE {table} SET recherche = sans_accents({expression}) WHERE recherche IS NULL")
-                cx.exec_driver_sql(
-                    f"CREATE VIRTUAL TABLE {fts} USING fts5(recherche, content='{table}', content_rowid='id', tokenize='trigram')"
-                )
-                cx.exec_driver_sql(f"INSERT INTO {fts}({fts}) VALUES ('rebuild')")
-            cx.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS {fts}_insertion AFTER INSERT ON {table} BEGIN
+            if not migration_a_faire(fts):
+                continue
+            if "recherche" not in [c[1] for c in cx.exec_driver_sql(f"PRAGMA table_info({table})")]:
+                cx.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN recherche TEXT")  # base antérieure à la colonne
+            # Ordre important : déclencheurs retirés pendant qu'on remplit la colonne, puis index reconstruit en entier.
+            # Sinon, l'UPDATE ferait retirer de l'index des lignes qui n'y sont pas, ce que FTS5 signale comme une corruption.
+            for suffixe in ("insertion", "suppression", "modification"):
+                cx.exec_driver_sql(f"DROP TRIGGER IF EXISTS {fts}_{suffixe}")
+            cx.exec_driver_sql(f"UPDATE {table} SET recherche = sans_accents({expression}) WHERE recherche IS NULL")
+            cx.exec_driver_sql(
+                f"CREATE VIRTUAL TABLE IF NOT EXISTS {fts} "
+                f"USING fts5(recherche, content='{table}', content_rowid='id', tokenize='trigram')"
+            )
+            cx.exec_driver_sql(f"INSERT INTO {fts}({fts}) VALUES ('rebuild')")
+            cx.exec_driver_sql(f"""CREATE TRIGGER {fts}_insertion AFTER INSERT ON {table} BEGIN
                 INSERT INTO {fts}(rowid, recherche) VALUES (new.id, new.recherche); END""")
-            cx.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS {fts}_suppression AFTER DELETE ON {table} BEGIN
+            cx.exec_driver_sql(f"""CREATE TRIGGER {fts}_suppression AFTER DELETE ON {table} BEGIN
                 INSERT INTO {fts}({fts}, rowid, recherche) VALUES ('delete', old.id, old.recherche); END""")
-            cx.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS {fts}_modification AFTER UPDATE OF recherche ON {table} BEGIN
+            cx.exec_driver_sql(f"""CREATE TRIGGER {fts}_modification AFTER UPDATE OF recherche ON {table} BEGIN
                 INSERT INTO {fts}({fts}, rowid, recherche) VALUES ('delete', old.id, old.recherche);
                 INSERT INTO {fts}(rowid, recherche) VALUES (new.id, new.recherche); END""")
-            # Index incohérent (ex. démarrage interrompu au milieu de la migration) : on le reconstruit,
-            # AVANT l'UPDATE ci-dessous qui suppose que chaque ligne est bien dans l'index
-            # (l'index tient une ligne par élément dans {fts}_docsize : un nombre différent trahit des lignes absentes)
-            nb_indexees = cx.exec_driver_sql(f"SELECT count(*) FROM {fts}_docsize").scalar()
-            nb_lignes = cx.exec_driver_sql(f"SELECT count(*) FROM {table}").scalar()
-            try:
-                cx.exec_driver_sql(f"INSERT INTO {fts}({fts}) VALUES ('integrity-check')")
-                coherent = nb_indexees == nb_lignes
-            except Exception:
-                coherent = False
-            if not coherent:
-                cx.exec_driver_sql(f"INSERT INTO {fts}({fts}) VALUES ('rebuild')")
-            # Lignes insérées sans passer par l'ORM (init_bdd.sql, imports en masse) : texte calculé en SQL.
-            # Les déclencheurs mettent l'index à jour (ces lignes y sont déjà, avec un texte vide).
-            cx.exec_driver_sql(f"UPDATE {table} SET recherche = sans_accents({expression}) WHERE recherche IS NULL")
+            migration_terminee(fts)
+
+        # Compteurs (table « compteurs ») : +1 / -1 à chaque insertion / suppression, par des déclencheurs SQL
+        if migration_a_faire("compteurs"):
+            for table in ("clients", "projets", "intervenants"):
+                cx.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS compteur_{table}_insertion AFTER INSERT ON {table} BEGIN
+                    UPDATE compteurs SET valeur = valeur + 1 WHERE nom = '{table}'; END""")
+                cx.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS compteur_{table}_suppression AFTER DELETE ON {table} BEGIN
+                    UPDATE compteurs SET valeur = valeur - 1 WHERE nom = '{table}'; END""")
+            # Tâches : un compteur par statut (« taches:todo »...), qui suit aussi les changements de statut
+            cx.exec_driver_sql("""CREATE TRIGGER IF NOT EXISTS compteur_taches_insertion AFTER INSERT ON taches BEGIN
+                UPDATE compteurs SET valeur = valeur + 1 WHERE nom = 'taches:' || new.status; END""")
+            cx.exec_driver_sql("""CREATE TRIGGER IF NOT EXISTS compteur_taches_suppression AFTER DELETE ON taches BEGIN
+                UPDATE compteurs SET valeur = valeur - 1 WHERE nom = 'taches:' || old.status; END""")
+            cx.exec_driver_sql("""CREATE TRIGGER IF NOT EXISTS compteur_taches_statut AFTER UPDATE OF status ON taches
+                WHEN old.status IS NOT new.status BEGIN
+                UPDATE compteurs SET valeur = valeur - 1 WHERE nom = 'taches:' || old.status;
+                UPDATE compteurs SET valeur = valeur + 1 WHERE nom = 'taches:' || new.status; END""")
+            # Valeurs de départ comptées une seule fois (APRÈS les déclencheurs : rien ne peut leur échapper)
+            cx.exec_driver_sql("DELETE FROM compteurs")
+            for table in ("clients", "projets", "intervenants"):
+                cx.exec_driver_sql(f"INSERT INTO compteurs (nom, valeur) SELECT '{table}', count(*) FROM {table}")
+            for statut in ("todo", "doing", "done"):
+                cx.exec_driver_sql(
+                    "INSERT INTO compteurs (nom, valeur) SELECT ?, count(*) FROM taches WHERE status = ?",
+                    (f"taches:{statut}", statut),
+                )
+            migration_terminee("compteurs")
+
+
+def compteur(nom):
+    """Valeur d'un compteur de la table « compteurs » (nombre de clients, de tâches « doing »...), sans rien compter."""
+    return db.session.execute(select(Compteur.valeur).where(Compteur.nom == nom)).scalar() or 0
 
 
 def ids_par_nom(modele, texte):
@@ -229,11 +263,12 @@ def taches_filtrees(statut, client="", projet="", intervenant="", offset=0):
 def home():
     if current_user.is_authenticated:
         # Plus de listes complètes : les champs projet / intervenant des modales interrogent /suggestions
+        # Compteurs tenus à jour par la base : aucun parcours de table, même avec des millions de lignes
         stats = {
-            "clients": Client.query.count(),
-            "projets": Projet.query.count(),
-            "intervenants": Intervenant.query.count(),
-            "taches_doing": Tache.query.filter_by(status="doing").count(),
+            "clients": compteur("clients"),
+            "projets": compteur("projets"),
+            "intervenants": compteur("intervenants"),
+            "taches_doing": compteur("taches:doing"),
         }
         return render_template(
             "dashboard.html",
@@ -388,13 +423,25 @@ def rgpd():
 ELEMENTS_PAR_PAGE = 50
 
 
-def liste_paginee(query, gabarit, gabarit_lignes, **contexte):
+def paginer(query, page, total=None):
+    """Une page de la requête. Si le total est déjà connu (compteur), on évite le COUNT(*) qui parcourt toute la table."""
+    if total is None:
+        return query.paginate(page=page, per_page=ELEMENTS_PAR_PAGE, error_out=False)
+    pagination = query.paginate(page=page, per_page=ELEMENTS_PAR_PAGE, error_out=False, count=False)
+    pagination.total = total
+    return pagination
+
+
+def liste_paginee(query, gabarit, gabarit_lignes, total_sans_filtre=None, **contexte):
     """Une page d'une liste : la page complète, ou seulement ses lignes et sa pagination (JSON)
-    quand le JavaScript la demande avec ?partiel=1 (filtres, changement de page)."""
-    contexte["pagination"] = query.paginate(
-        page=request.args.get("page", 1, type=int), per_page=ELEMENTS_PAR_PAGE, error_out=False
-    )
+    quand le JavaScript la demande avec ?partiel=1 (filtres, changement de page).
+
+    total_sans_filtre : nombre total d'éléments (compteur), utilisé quand aucun filtre n'est actif.
+    Avec un filtre, on compte les seuls résultats (rapide grâce aux index de recherche).
+    """
     contexte["filtre_actif"] = any(cle not in ("page", "partiel") for cle in request.args)
+    total = None if contexte["filtre_actif"] else total_sans_filtre
+    contexte["pagination"] = paginer(query, request.args.get("page", 1, type=int), total)
     if request.args.get("partiel"):
         return jsonify(
             lignes=render_template(gabarit_lignes, **contexte),
@@ -422,8 +469,9 @@ def read_intervenants():
     # Filtre statut : liste des statuts cochés (vide = aucun intervenant)
     statuts = request.args.get("statuts")
     if statuts is not None:
-        autorises = [sans_accents(s) for s in statuts.split(",") if s]
-        query = query.filter(func.sans_accents(func.trim(Intervenant.statut)).in_(autorises))
+        # Même expression que l'index ix_intervenants_statut (models.py), sinon SQLite ne peut pas l'utiliser
+        autorises = [s.strip().upper() for s in statuts.split(",") if s.strip()]
+        query = query.filter(func.upper(func.trim(Intervenant.statut)).in_(autorises))
     # Filtre compétences : chaque critère « id:niveau » doit être rempli (compétence au moins à ce niveau)
     for critere in request.args.getlist("comp"):
         id_competence, _, niveau = critere.partition(":")
@@ -436,7 +484,8 @@ def read_intervenants():
             )
         )
     return liste_paginee(
-        query, "intervenants.html", "_lignes_intervenants.html", liste_competences=Competence.query.all()
+        query, "intervenants.html", "_lignes_intervenants.html",
+        total_sans_filtre=compteur("intervenants"), liste_competences=Competence.query.all(),
     )
 
 
@@ -741,7 +790,7 @@ def read_client():
         ("Secteur", Client.activity_sector),
     ):
         query = filtre_texte(query, colonne, request.args.get(parametre, ""))
-    return liste_paginee(query, "client.html", "_lignes_clients.html")
+    return liste_paginee(query, "client.html", "_lignes_clients.html", total_sans_filtre=compteur("clients"))
 
 
 @app.route("/client/<int:client_id>")
@@ -894,7 +943,6 @@ def export_client():
 @auth_role("member")
 def profile_client(id):
     client = Client.query.get_or_404(id)
-    projets_client = Projet.query.filter_by(client_id=client.id).all()
     form = InteractionForm()
 
     if form.validate_on_submit():
@@ -905,8 +953,26 @@ def profile_client(id):
         db.session.commit()
         flash("Interaction ajoutée avec succès.", "success")
         return redirect(url_for("profile_client", id=client.id))
+    # Projets et historique paginés comme les autres listes, chacun avec son propre numéro de page
+    # (un gros client peut avoir des milliers de projets et d'interactions)
+    listes = {
+        "projets": lambda: paginer(
+            Projet.query.filter_by(client_id=client.id).order_by(Projet.id), request.args.get("page_projets", 1, type=int)
+        ),
+        "interactions": lambda: paginer(
+            Interaction.query.filter_by(client_id=client.id).order_by(Interaction.id),
+            request.args.get("page_interactions", 1, type=int),
+        ),
+    }
+    partiel = request.args.get("partiel")
+    if partiel in listes:  # le JavaScript ne demande qu'une des deux listes
+        pagination = listes[partiel]()
+        return jsonify(
+            lignes=render_template(f"_client_{partiel}.html", pagination=pagination),
+            pagination=render_template("_pagination.html", pagination=pagination, parametre_page=f"page_{partiel}"),
+        )
     return render_template(
-        "client_profile.html", client=client, projets=projets_client, form=form
+        "client_profile.html", client=client, form=form, projets=listes["projets"](), interactions=listes["interactions"]()
     )
 
 
@@ -929,7 +995,7 @@ def read_projets():
     intervenant = request.args.get("intervenant", type=int)
     if intervenant:
         query = query.filter(Projet.intervenants.any(Projet_Intervenant.intervenant_id == intervenant))
-    return liste_paginee(query, "projets.html", "_lignes_projets.html")
+    return liste_paginee(query, "projets.html", "_lignes_projets.html", total_sans_filtre=compteur("projets"))
 
 
 @app.route("/projets/add", methods=["GET", "POST"])

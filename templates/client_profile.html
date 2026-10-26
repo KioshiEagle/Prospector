@@ -44,21 +44,12 @@
             <h5 class="mb-0">Projets en cours</h5>
         </div>
         <div class="card-body">
-            {% if projets %}
-                <div class="list-group list-group-flush">
-                {% for p in projets %}
-                    <a href="{{ url_for('profile_projet', id=p.id) }}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
-                        <div>
-                            <h6 class="mb-1 text-primary">{{ p.name }}</h6>
-                            <small class="text-muted">{{ p.description[:60] }}...</small>
-                        </div>
-                        <span class="badge bg-light text-dark border">{{ p.status }}</span>
-                    </a>
-                {% endfor %}
-                </div>
-            {% else %}
-                <p class="text-muted text-center py-3">Aucun projet pour ce client.</p>
-            {% endif %}
+            <div id="lignes-projets" class="list-group list-group-flush">
+                {% with pagination = projets %}{% include "_client_projets.html" %}{% endwith %}
+            </div>
+            <div id="pagination-projets">
+                {% with pagination = projets, parametre_page = 'page_projets' %}{% include "_pagination.html" %}{% endwith %}
+            </div>
         </div>
     </div>
 
@@ -82,26 +73,25 @@
         </div>
 
         <div class="card-body p-0">
-            <ul class="list-group list-group-flush">
-                {% for interaction in client.interactions %}
-                <li class="list-group-item p-3">
-                    <div class="d-flex justify-content-between mb-1">
-                        <small class="text-muted fw-bold">
-                            <i class="far fa-calendar-alt"></i> {{ interaction.date.strftime('%d/%m/%Y à %H:%M') }}
-                        </small>
-                    </div>
-                    <p class="mb-0 text-dark" style="white-space: pre-line;">{{ interaction.content }}</p>
-                </li>
-                {% else %}
-                <li class="list-group-item text-center text-muted py-4">
-                    Aucune interaction enregistrée.
-                </li>
-                {% endfor %}
+            <ul id="lignes-interactions" class="list-group list-group-flush">
+                {% with pagination = interactions %}{% include "_client_interactions.html" %}{% endwith %}
             </ul>
+            <div id="pagination-interactions" class="px-3 pb-3">
+                {% with pagination = interactions, parametre_page = 'page_interactions' %}{% include "_pagination.html" %}{% endwith %}
+            </div>
         </div>
     </div>
 
 </div>
     </div>
 </div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    // Projets et historique : chaque liste a sa propre pagination, rechargée sans recharger la page
+    listePaginee(() => new URLSearchParams(),
+                 { lignes: 'lignes-projets', pagination: 'pagination-projets', page: 'page_projets', partiel: 'projets' });
+    listePaginee(() => new URLSearchParams(),
+                 { lignes: 'lignes-interactions', pagination: 'pagination-interactions', page: 'page_interactions', partiel: 'interactions' });
+});
+</script>
 {% endblock %}

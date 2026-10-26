@@ -134,7 +134,7 @@ class Projet(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100),nullable=False)
     recherche = db.Column(db.Text)  # nom sans accents ni majuscules, pour la recherche (voir texte_de_recherche)
-    client_id = db.Column(db.Integer, db.ForeignKey('clients.id'),nullable=False)
+    client_id = db.Column(db.Integer, db.ForeignKey('clients.id'),nullable=False, index=True)  # projets d'un client
     description = db.Column(db.Text)
     start_date = db.Column(db.Date)
     end_date = db.Column(db.Date)
@@ -164,7 +164,9 @@ class Intervenant(db.Model):
     school_year = db.Column(db.String(20))
     major = db.Column(db.String(100))
     disponibilite = db.Column(db.Integer)
-    
+    # Filtre par statut de la liste des intervenants (même expression que dans la requête, sinon l'index ne sert pas)
+    __table_args__ = (db.Index('ix_intervenants_statut', db.func.upper(db.func.trim(statut))),)
+
     competences = db.relationship('Intervenant_Competence', back_populates='intervenant', cascade="all, delete-orphan")
     portfolios = db.relationship('Intervenant_Portfolio', back_populates='intervenant', cascade="all, delete-orphan")
     documents = db.relationship('Intervenant_Document', back_populates='intervenant', cascade="all, delete-orphan")
@@ -304,11 +306,28 @@ class Interaction(db.Model):
     content = db.Column(db.Text, nullable=False)
     date = db.Column(db.DateTime, default=datetime.now) 
 
-    client_id = db.Column(db.Integer, db.ForeignKey('clients.id'), nullable=False)
+    client_id = db.Column(db.Integer, db.ForeignKey('clients.id'), nullable=False, index=True)  # historique d'un client
     client = db.relationship('Client', back_populates='interactions')
 
     def __repr__(self):
         return f"<Interaction {self.date}>"
+
+
+class Compteur(db.Model):
+    """Nombre de lignes d'une table (ou de tâches par statut), tenu à jour par des déclencheurs SQL (voir app.py).
+
+    Lire un compteur ne coûte qu'une recherche par clé, alors que COUNT(*) parcourt toute la table.
+    Partagé par tous les workers, et toujours juste, même pour les insertions qui ne passent pas par Python.
+    """
+    __tablename__ = 'compteurs'
+    nom = db.Column(db.String(50), primary_key=True)
+    valeur = db.Column(db.Integer, nullable=False, default=0)
+
+
+class Migration(db.Model):
+    """Migrations du démarrage (voir app.py) terminées : elles ne sont refaites que si elles n'y figurent pas."""
+    __tablename__ = 'migrations'
+    nom = db.Column(db.String(50), primary_key=True)
 
 
 # Recherche par nom : chaque modèle cherchable a une colonne « recherche » (son nom sans accents ni majuscules),

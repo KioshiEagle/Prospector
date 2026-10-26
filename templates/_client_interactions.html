@@ -1,0 +1,15 @@
+{# Historique CRM d'un client (page courante) : utilisé par client_profile.html et par ?partiel=interactions #}
+{% for interaction in pagination.items %}
+<li class="list-group-item p-3">
+    <div class="d-flex justify-content-between mb-1">
+        <small class="text-muted fw-bold">
+            <i class="far fa-calendar-alt"></i> {{ interaction.date.strftime('%d/%m/%Y à %H:%M') }}
+        </small>
+    </div>
+    <p class="mb-0 text-dark" style="white-space: pre-line;">{{ interaction.content }}</p>
+</li>
+{% else %}
+<li class="list-group-item text-center text-muted py-4">
+    Aucune interaction enregistrée.
+</li>
+{% endfor %}

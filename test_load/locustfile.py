@@ -311,6 +311,7 @@ class Utilisateur(Connecte):
 class Responsable(Connecte):
     """Opérations rares et coûteuses (toutes les 1 à 5 min), quel que soit le nombre d'utilisateurs."""
     fixed_count = int(os.getenv("N_RESPONSABLES", 2))
+    abstract = fixed_count == 0  # pour Locust, fixed_count = 0 veut dire « pas de nombre fixe », pas « aucun »
     wait_time = between(60, 300)
 
     # SANS_MATCHING=1 : au profil national, un seul matching occupe un thread pendant des dizaines de minutes
@@ -343,8 +344,8 @@ class Responsable(Connecte):
 
 class Admin(Connecte):
     """Administrateur : gère les référentiels et consulte les comptes, de temps en temps."""
-    abstract = not ADMINS   # sans compte admin (seed_users.py --admins), ce profil est désactivé
     fixed_count = int(os.getenv("N_ADMINS", 1))
+    abstract = not ADMINS or fixed_count == 0   # sans compte admin (seed_users.py --admins), ou N_ADMINS=0 : désactivé
     comptes = ADMINS
     wait_time = between(30, 120)
 
@@ -384,6 +385,7 @@ class Admin(Connecte):
 class Visiteur(HttpUser):
     """Quelqu'un qui découvre l'application et crée son compte."""
     fixed_count = int(os.getenv("N_VISITEURS", 1))
+    abstract = fixed_count == 0
     wait_time = between(60, 300)
 
     @task
