@@ -79,7 +79,22 @@ export GOOGLE_OAUTH_CLIENT_SECRET="votre-client-secret"
 python3 app.py
 ```
 
-L'application est servie sur <http://localhost:5000>. Au premier lancement, la base SQLite est créée et remplie avec le jeu de données fictif de [init_bdd.sql](init_bdd.sql). Pour vous connecter, créez un compte depuis la page de connexion.
+L'application est servie sur <http://localhost:5000>.
+
+Cette commande lance le serveur de développement de Flask, à réserver au développement. Pour servir l'application sous charge, utilisez **granian** (installé avec `requirements.txt`) :
+
+```bash
+granian --interface wsgi --workers 1 --blocking-threads 2 --runtime-mode st --host 127.0.0.1 --port 5000 app:app
+```
+
+* `--interface wsgi` : Flask est une application WSGI ; l'enveloppe ASGI coûte 7 à 26 % de débit.
+* `--workers` : un processus par cœur disponible (chacun a son propre GIL).
+* `--blocking-threads 2` : 2 threads Python par processus ; davantage dégrade la latence (contention sur le GIL).
+* `--runtime-mode st` : le réseau est géré par un runtime Rust à un seul thread, sans synchronisation entre threads. En WSGI, le mode `auto` choisirait `mt`, il faut donc le préciser.
+
+Mesures et explications : `test_load/JOURNAL.md`, étape 14.
+
+Au premier lancement, la base SQLite est créée et remplie avec le jeu de données fictif de [init_bdd.sql](init_bdd.sql). Pour vous connecter, créez un compte depuis la page de connexion.
 
 ### Tests
 
@@ -93,6 +108,8 @@ pytest
 ## Limites connues (audit de sécurité a posteriori)
 
 Le code est publié **tel qu'il a été rendu** à la fin du projet. Je l'ai relu ensuite avec un regard sécurité. Les points ci-dessous sont connus et documentés volontairement : ils ne sont pas corrigés pour garder le travail étudiant d'origine. **Ne pas déployer cette application en l'état.**
+
+> **Sur la branche `perf`** (travail personnel postérieur au projet), les numéros de ligne ci-dessous renvoient à `main`. Sont déjà corrigés sur `perf` : l'accès à Flask-Admin (réservé aux admins connectés, voir `ReserveAuxAdmins` dans `models.py`), le mode debug (piloté par `FLASK_DEBUG`, écoute sur `127.0.0.1`) et le `print` de debug du décorateur. Les autres points restent ouverts.
 
 | Gravité | Problème | Emplacement | Correction attendue |
 |---|---|---|---|
