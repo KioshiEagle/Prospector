@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Clients - Prospector{% endblock %}
+{% block content %}
+
+{% for message in get_flashed_messages() %}
+
+
+  <div class="alert alert-warning alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+  </div>
+
+
+    
+    
+{% endfor %}
+  
+<section class="page">
+  <h1>Gestion des Clients</h1>
+  <p>Consultez, ajoutez ou modifiez les fiches clients de la Junior Entreprise.</p>
+  <p>Chaque fiche contient les coordonnées, le secteur d’activité et l’historique des interactions.</p>
+
+  <form action="{{ url_for('update', id=client_to_update.id) }}" method="POST">
+    {{ form.hidden_tag() }} 
+    
+    {{ form.company_name.label}}
+    {{ form.company_name(value=client_to_update.company_name)}} 
+     <br/>
+     
+    {{ form.contact_name.label}}
+    {{ form.contact_name(value=client_to_update.contact_name)}}
+     <br/>
+     
+    {{ form.address.label}}
+    {{ form.address(value=client_to_update.address)}}
+     <br/>
+     
+    {{ form.city.label}}
+    {{ form.city(value=client_to_update.city)}}
+     <br/>
+     
+    {{ form.zip_code.label}}
+    {{ form.zip_code(value=client_to_update.zip_code)}}
+     <br/>
+     
+    {{ form.latitude.label}}
+    {{ form.latitude(value=client_to_update.latitude)}}
+     <br/>
+     
+    {{ form.longitude.label}}
+    {{ form.longitude(value=client_to_update.longitude)}}
+     <br/>
+     
+    {{ form.phone.label}}
+    {{ form.phone(value=client_to_update.phone)}}
+     <br/>
+     
+    {{ form.email.label}}
+    {{ form.email(value=client_to_update.email)}}
+     <br/>
+     
+    {{ form.website.label}}
+    {{ form.website(value=client_to_update.website)}}
+     <br/>
+     
+    {{ form.activity_sector.label}}
+    {{ form.activity_sector(value=client_to_update.activity_sector)}}
+    <br/>
+    {{ form.submit()}}
+    
+
+
+
+
+{% endblock %}

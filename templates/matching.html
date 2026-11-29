@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block title %}Matching Automatique{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1><i class="fas fa-robot me-2"></i>Matching Intelligent</h1>
+    <div>
+        <span class="badge bg-primary fs-6">Algorithme : Gale-Shapley</span>
+    </div>
+</div>
+
+<div class="alert alert-light border shadow-sm mb-4">
+    <p class="mb-0 text-muted">
+        <i class="fas fa-info-circle me-2"></i>
+        Cet outil répartit automatiquement <strong>tous les intervenants disponibles</strong> sur les projets en cherchant la meilleure compatibilité globale. 
+        Si un projet n'a pas de besoins définis, le score sera de 0.
+    </p>
+</div>
+
+<div class="card shadow-sm mb-5">
+    <div class="card-header bg-white py-3">
+        <h5 class="mb-0 text-primary">Propositions d'affectation</h5>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover mb-0 align-middle">
+            <thead class="table-light">
+                <tr>
+                    <th style="width: 35%;">Projet</th>
+                    <th style="width: 5%;" class="text-center"><i class="fas fa-arrow-right text-muted"></i></th>
+                    <th style="width: 35%;">Intervenant Suggéré</th>
+                    <th style="width: 10%;">Score</th>
+                    <th style="width: 15%;" class="text-end">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for res in results %}
+                <tr>
+                    <td>
+                        <div class="fw-bold">{{ res.projet.name }}</div>
+                        <small class="text-muted">{{ res.projet.client.company_name if res.projet.client else 'Pas de client' }}</small>
+                    </td>
+                    <td class="text-center">
+                        <i class="fas fa-link text-primary opacity-50"></i>
+                    </td>
+                    <td>
+                        <div class="d-flex align-items-center">
+                            <div class="rounded-circle bg-dark text-white d-flex justify-content-center align-items-center me-2" style="width: 32px; height: 32px; font-size: 0.8rem;">
+                                {{ res.intervenant.prenom[0] }}{{ res.intervenant.nom[0] }}
+                            </div>
+                            <div>
+                                <div class="fw-bold">{{ res.intervenant.prenom }} {{ res.intervenant.nom }}</div>
+                                <small class="text-muted">{{ res.intervenant.major }}</small>
+                            </div>
+                        </div>
+                    </td>
+                    <td>
+                        {% if res.score >= 20 %}
+                            <span class="badge bg-success rounded-pill">Excellent ({{ res.score }})</span>
+                        {% elif res.score >= 10 %}
+                            <span class="badge bg-info text-dark rounded-pill">Bon ({{ res.score }})</span>
+                        {% else %}
+                            <span class="badge bg-warning text-dark rounded-pill">Faible ({{ res.score }})</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-end">
+                        <form method="POST" action="{{ url_for('edit_projet', projet_id=res.projet.id) }}" target="_blank">
+                           <a href="{{ url_for('edit_projet', projet_id=res.projet.id) }}" class="btn btn-sm btn-outline-dark">
+                                <i class="fas fa-check"></i> Voir / Valider
+                            </a>
+                        </form>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="5" class="text-center py-5">
+                        <div class="text-muted">
+                            <i class="fas fa-users-slash fa-2x mb-3"></i><br>
+                            Impossible de former des couples (manque de données ?)
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% if orphelins %}
+<div class="card shadow-sm border-warning">
+    <div class="card-header bg-warning bg-opacity-10 text-warning-emphasis">
+        <h5 class="mb-0"><i class="fas fa-exclamation-triangle me-2"></i>Projets sans intervenant disponible</h5>
+    </div>
+    <div class="card-body">
+        <ul>
+            {% for p in orphelins %}
+                <li><strong>{{ p.name }}</strong> (Aucun intervenant libre restant)</li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+{% endif %}
+
+{% endblock %}

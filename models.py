@@ -1,0 +1,273 @@
+from extensions import db
+from flask_login import UserMixin
+from flask_migrate import Migrate
+from flask_admin.contrib.sqla import ModelView
+from datetime import datetime
+class Client(db.Model):
+    __tablename__ = 'clients'
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_name = db.Column(db.String(100), nullable=False)
+    contact_name = db.Column(db.String(100))
+    address = db.Column(db.String(255))
+    city = db.Column(db.String(100))
+    zip_code = db.Column(db.String(20))
+    phone = db.Column(db.String(50))
+    email = db.Column(db.String(250))
+    website = db.Column(db.String(100))
+    activity_sector = db.Column(db.String(100))
+    interactions = db.relationship(
+        'Interaction',
+        back_populates='client',
+        lazy=True,
+        cascade='all, delete-orphan'
+    )
+    
+    projets = db.relationship(
+        'Projet',
+        back_populates='client',
+        lazy=True,
+        cascade='all, delete-orphan'
+    )
+    
+    def to_dict(self):
+        return {
+            "ID": self.id,
+            "Nom de l'entreprise": self.company_name,
+            "Contact": self.contact_name,
+            "Adresse": self.address,
+            "Ville": self.city,
+            "Code Postal": self.zip_code,
+            "Téléphone": self.phone,
+            "Email": self.email,
+            "Site Web": self.website,
+            "Secteur d'activité": self.activity_sector
+        }
+
+class User(UserMixin,db.Model):
+    __tablename__ = 'user'
+
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(100), nullable=False)
+    name = db.Column(db.String(100), nullable=False)
+    email = db.Column(db.String(100), nullable=False)
+    password = db.Column(db.String(100), nullable=False)    
+    role_id = db.Column(db.Integer, db.ForeignKey('role.id'))
+    role = db.relationship("Role", back_populates="user")
+    
+    def has_role(self,role_slug):
+       return self.role.slug == role_slug
+    def get_role(self):
+        return self.role.slug 
+
+    def __repr__(self):
+        return f'<User {self.name}>'
+
+class Competence(db.Model):
+    __tablename__ = 'competence' 
+    
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=False, unique=True)
+    description = db.Column(db.Text, nullable=True)
+    
+    intervenants = db.relationship('Intervenant_Competence', back_populates='competence')
+
+    def __repr__(self):
+        return f'<Competence {self.name}>'
+    
+class Portfolio(db.Model):
+    __tablename__ = 'portfolio'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(150), nullable=False)
+    
+    intervenants = db.relationship('Intervenant_Portfolio', back_populates='portfolio')
+
+    def __repr__(self):
+        return f'<Portfolio {self.name}>'
+    
+class Document(db.Model):
+    __tablename__ = 'document'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(200), nullable=False)
+    
+    intervenants = db.relationship('Intervenant_Document', back_populates='document')
+
+    def __repr__(self):
+        return f'<Document {self.name}>'
+
+class Tache(db.Model):
+    __tablename__ = 'taches'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100),nullable=False)
+    description = db.Column(db.Text)
+    start_date = db.Column(db.Date)
+    end_date = db.Column(db.Date)
+    status = db.Column(db.String(20), default='todo') #English todo doing done
+    projet_id = db.Column(db.Integer, db.ForeignKey('projets.id'))
+    projet = db.relationship('Projet', foreign_keys=[projet_id], backref='taches_kanban')    
+    intervenant_id = db.Column(db.Integer, db.ForeignKey('intervenants.id'))
+    intervenant = db.relationship('Intervenant', foreign_keys=[intervenant_id], backref='taches_kanban')
+    def __repr__(self):
+        return f"La tache {self.name}"
+class Projet(db.Model):
+    __tablename__ = 'projets'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100),nullable=False)
+    client_id = db.Column(db.Integer, db.ForeignKey('clients.id'),nullable=False)
+    description = db.Column(db.Text)
+    start_date = db.Column(db.Date)
+    end_date = db.Column(db.Date)
+    status = db.Column(db.String(50))
+    competences_requises = db.relationship("ProjetCompetence", cascade="all, delete-orphan")
+
+    intervenants = db.relationship('Projet_Intervenant',back_populates='projet',cascade='all, delete-orphan')
+    taches = db.relationship('Projet_Tache',back_populates='projet',cascade='all, delete-orphan')
+    client = db.relationship('Client', back_populates='projets')
+    def __repr__(self):
+        return f"Le projet {self.name}"
+
+
+
+
+# Intervenants : id, name, surname, phone,  email, statut, school_year, major 
+class Intervenant(db.Model):
+    __tablename__ = 'intervenants'
+
+    id = db.Column(db.Integer, primary_key=True)
+    nom = db.Column(db.String(100), nullable=False)
+    prenom = db.Column(db.String(100), nullable=False)
+    phone = db.Column(db.String(20))
+    email = db.Column(db.String(120))
+    statut = db.Column(db.String(50))
+    school_year = db.Column(db.String(20))
+    major = db.Column(db.String(100))
+    disponibilite = db.Column(db.Integer)
+    
+    competences = db.relationship('Intervenant_Competence', back_populates='intervenant', cascade="all, delete-orphan")
+    portfolios = db.relationship('Intervenant_Portfolio', back_populates='intervenant', cascade="all, delete-orphan")
+    documents = db.relationship('Intervenant_Document', back_populates='intervenant', cascade="all, delete-orphan")
+    projets = db.relationship('Projet_Intervenant',back_populates='intervenant',cascade="all, delete-orphan")
+    taches = db.relationship('Tache_Intervenant',back_populates='intervenant',cascade="all, delete-orphan")
+
+
+    def __repr__(self):
+        return f"<Intervenant {self.nom}>"
+
+class Intervenant_Competence(db.Model):
+    __tablename__ = 'intervenant_competence'
+
+    intervenant_id = db.Column(db.Integer, db.ForeignKey('intervenants.id'), primary_key=True)
+    competence_id = db.Column(db.Integer, db.ForeignKey('competence.id'), primary_key=True)
+    niveau_competence = db.Column(db.Integer)
+
+    intervenant = db.relationship('Intervenant', back_populates='competences')
+    competence = db.relationship('Competence', back_populates='intervenants')
+    
+    def __repr__(self):
+        return f"<Intervenant_Competence {self.intervenant_id}, {self.competence_id}>"
+    
+class Intervenant_Portfolio(db.Model):
+    __tablename__ = 'intervenant_portfolio'
+
+    intervenant_id = db.Column(db.Integer, db.ForeignKey('intervenants.id'), primary_key=True)
+    portfolio_id = db.Column(db.Integer, db.ForeignKey('portfolio.id'), primary_key=True)
+    url = db.Column(db.String(200))
+
+    intervenant = db.relationship('Intervenant', back_populates='portfolios')
+    portfolio = db.relationship('Portfolio', back_populates='intervenants')
+        
+    def __repr__(self):
+        return f"<Intervenant_Portfolio {self.intervenant_id}, {self.portfolio_id}>"
+    
+class Intervenant_Document(db.Model):
+    __tablename__ = 'intervenant_document'
+
+    intervenant_id = db.Column(db.Integer, db.ForeignKey('intervenants.id'), primary_key=True)
+    document_id = db.Column(db.Integer, db.ForeignKey('document.id'), primary_key=True)
+    filename = db.Column(db.String(200))
+
+    intervenant = db.relationship('Intervenant', back_populates='documents')
+    document = db.relationship('Document', back_populates='intervenants')
+        
+    def __repr__(self):
+        return f"<Intervenant_Document {self.intervenant_id}, {self.document_id}>"
+
+
+
+
+class Role(db.Model):
+    __tablename__ = "role"
+
+    id = db.Column(db.Integer, primary_key = True, autoincrement = True )
+    name = db.Column(db.String(36), nullable = False )
+    slug = db.Column(db.String(36), nullable = False, unique = True )
+
+    user = db.relationship("User", back_populates="role")
+    def __repr__(self):
+        return f'<Role {self.slug}>'
+
+
+class UserView(ModelView):
+    column_exclude_list = ['password']
+    form_excluded_columns = ['password']
+
+#Projets : id, name, description, start_date, end_date, status, client_id,intervenants,jalons
+class Projet_Intervenant(db.Model):
+    __tablename__ = 'projet_intervenant'
+
+    projet_id = db.Column(db.Integer, db.ForeignKey('projets.id'), primary_key = True)
+    intervenant_id = db.Column(db.Integer, db.ForeignKey('intervenants.id'),primary_key=True)
+
+    projet = db.relationship('Projet',back_populates='intervenants')
+    intervenant = db.relationship('Intervenant',back_populates='projets')
+
+    def __repr__(self):
+        return f"Le projet {self.projet} a pour intervenants {self.intervenant}"
+
+class Tache_Intervenant(db.Model):
+    __tablename__ = 'tache_intervenant'
+
+    tache_id = db.Column(db.Integer, db.ForeignKey('taches.id'), primary_key = True)
+    intervenant_id = db.Column(db.Integer, db.ForeignKey('intervenants.id'),primary_key=True)
+
+    intervenant = db.relationship('Intervenant',back_populates='taches')
+
+    def __repr__(self):
+        return f"Association Tache '{self.tache_id}' - Intervenant '{self.intervenant_id}'"
+
+class Projet_Tache(db.Model):
+    __tablename__ = 'projet_tache'
+
+    projet_id = db.Column(db.Integer, db.ForeignKey('projets.id'), primary_key = True)
+    tache_id = db.Column(db.Integer,db.ForeignKey('taches.id'),primary_key = True)
+
+    projet = db.relationship('Projet',back_populates='taches')
+
+    def __repr__(self):
+        return f"Association Projet '{self.projet_id}' - Tache '{self.tache_id}'"
+class ProjetCompetence(db.Model):
+    __tablename__ = 'projet_competence'
+    projet_id = db.Column(db.Integer, db.ForeignKey('projets.id'), primary_key=True)
+    competence_id = db.Column(db.Integer, db.ForeignKey('competence.id'), primary_key=True)
+    niveau_requis = db.Column(db.Integer, default=1) 
+
+    # Relations
+    competence = db.relationship("Competence")
+    projet = db.relationship("Projet", back_populates="competences_requises")
+
+class Interaction(db.Model):
+    __tablename__ = 'interactions'
+
+    id = db.Column(db.Integer, primary_key=True)
+    content = db.Column(db.Text, nullable=False)
+    date = db.Column(db.DateTime, default=datetime.now) 
+
+    client_id = db.Column(db.Integer, db.ForeignKey('clients.id'), nullable=False)
+    client = db.relationship('Client', back_populates='interactions')
+
+    def __repr__(self):
+        return f"<Interaction {self.date}>"

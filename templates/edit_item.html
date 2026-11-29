@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% macro render_field(field, extra_classes='') %}
+    <div class="mb-3">
+        {{ field.label(class="form-label") }}
+        {{ field(class="form-control " + extra_classes + (" is-invalid" if field.errors else "")) }}
+        {% if field.errors %}
+            <div class="invalid-feedback">
+                {% for error in field.errors %}
+                    <span>{{ error }}</span>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </div>
+{% endmacro %}
+
+{% block content %}
+<div class="card shadow-sm">
+    <div class="card-header bg-white">
+        <h2>{{ titre }}</h2>
+    </div>
+    <div class="card-body">
+        <form method="POST" enctype="multipart/form-data">
+            {{ form.hidden_tag() }}
+            {% for field in form if field.widget.input_type != 'hidden' and field.type != 'SubmitField' %}
+                {{ render_field(field) }}
+            {% endfor %}
+            {{ form.submit(class="btn btn-success btn-lg mt-4") }}
+        </form>
+    </div>
+</div>
+{% endblock %}

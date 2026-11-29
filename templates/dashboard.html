@@ -1,0 +1,379 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container-fluid py-4">
+
+    <div class="row mb-4">
+        <div class="col-md-3">
+            <div class="card text-white bg-primary mb-3 shadow-sm">
+                <div class="card-body text-center">
+                    <h6>Clients</h6>
+                    <h3 class="fw-bold">{{ stats.clients }}</h3>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card text-white bg-success mb-3 shadow-sm">
+                <div class="card-body text-center">
+                    <h6>Projets</h6>
+                    <h3 class="fw-bold">{{ stats.projets }}</h3>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card text-dark bg-warning mb-3 shadow-sm">
+                <div class="card-body text-center">
+                    <h6>En cours</h6>
+                    <h3 class="fw-bold">{{ stats.taches_doing }}</h3>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card text-white bg-secondary mb-3 shadow-sm">
+                <div class="card-body text-center">
+                    <h6>Intervenants</h6>
+                    <h3 class="fw-bold">{{ stats.intervenants }}</h3>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="filter_controls mb-4">
+        <div class="add-filter-wrapper position-relative d-inline-block">
+            <button type="button" id="btn-show-menu" class="btn btn-secondary">
+                <i class="fas fa-filter"></i> Ajouter un filtre
+            </button>
+            <div id="menu-types" class="dropdown-menu shadow" style="display: none; position: absolute; top: 100%; left: 0; z-index: 1000;">
+                <button class="dropdown-item menu-item" type="button" data-type="client">Client</button>
+                <button class="dropdown-item menu-item" type="button" data-type="projet">Projet</button>
+                <button class="dropdown-item menu-item" type="button" data-type="intervenant">Intervenant</button>
+                <div id="msg-no-filters" class="dropdown-item text-muted text-center fst-italic" style="display:none;">Aucun filtre dispo</div>
+            </div>
+        </div>
+        <div id="active-filters" class="mt-2 d-flex flex-wrap gap-2"></div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="h3 text-dark">Tableau de Bord</h2>
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalAjoutTache">
+            <i class="fas fa-plus"></i> Nouvelle Tâche
+        </button>
+    </div>
+
+    <template id="tpl-client">
+        <div class="filter-row d-flex align-items-center gap-2 p-2 border rounded bg-white shadow-sm">
+            <span class="fw-bold text-primary">Client :</span>
+            <input type="text" class="form-control form-control-sm" placeholder="Nom du client..." style="width: 150px;">
+            <button type="button" class="btn-remove btn-close ms-1" aria-label="Close"></button>
+        </div>
+    </template>
+
+    <template id="tpl-projet">
+        <div class="filter-row d-flex align-items-center gap-2 p-2 border rounded bg-white shadow-sm">
+            <span class="fw-bold text-success">Projet :</span>
+            <input type="text" class="form-control form-control-sm" placeholder="Nom du projet..." style="width: 150px;">
+            <button type="button" class="btn-remove btn-close ms-1" aria-label="Close"></button>
+        </div>
+    </template>
+
+    <template id="tpl-intervenant">
+        <div class="filter-row d-flex align-items-center gap-2 p-2 border rounded bg-white shadow-sm">
+            <span class="fw-bold text-info">Intervenant :</span>
+            <input type="text" class="form-control form-control-sm" placeholder="Nom..." style="width: 150px;">
+            <button type="button" class="btn-remove btn-close ms-1" aria-label="Close"></button>
+        </div>
+    </template>
+
+    <div class="row">
+        {% set colonnes = [
+            {'id': 'todo', 'title': 'À FAIRE', 'class': 'bg-secondary text-white', 'tasks': todos},
+            {'id': 'doing', 'title': 'EN COURS', 'class': 'bg-warning text-dark', 'tasks': doings},
+            {'id': 'done', 'title': 'TERMINÉ', 'class': 'bg-success text-white', 'tasks': dones}
+        ] %}
+
+        {% for col in colonnes %}
+        <div class="col-md-4">
+            <div class="card h-100 bg-light shadow-sm">
+                <div class="card-header {{ col.class }} text-center fw-bold">{{ col.title }}</div>
+                <div class="card-body" id="{{ col.id }}" data-statut="{{ col.id }}" style="min-height: 400px;">
+                    {% for t in col.tasks %}
+                        <div class="card mb-2 task-card shadow-sm" 
+                             data-id="{{ t.id }}" 
+                             
+                             /* IDs pour l'édition (Modale) */
+                             data-p-id="{{ t.projet_id or '' }}" 
+                             data-i-id="{{ t.intervenant_id or '' }}"
+                             
+                             /* Noms pour le filtrage (Recherche texte) */
+                             data-nom-projet="{{ t.projet.name if t.projet else '' }}"
+                             data-nom-client="{{ t.projet.client.company_name if t.projet and t.projet.client else '' }}"
+                             data-nom-intervenant="{{ t.intervenant.prenom }} {{ t.intervenant.nom if t.intervenant else '' }}">
+                            
+                            <div class="card-body p-2">
+                                <div class="d-flex justify-content-between align-items-start mb-1">
+                                    <span class="badge bg-info text-dark text-truncate" style="max-width: 150px;">
+                                        {{ t.projet.name if t.projet else 'Hors Projet' }}
+                                    </span>
+                                    
+                                    <button class="btn btn-sm btn-link text-secondary p-0" 
+                                            onclick="remplirModale(this)" 
+                                            type="button"
+                                            data-bs-toggle="modal" 
+                                            data-bs-target="#modalEditTache" 
+                                            data-name="{{ t.name }}" 
+                                            data-description="{{ t.description }}" 
+                                            data-date="{{ t.end_date }}">
+                                        <i class="fas fa-pen"></i>
+                                    </button>
+                                </div>
+                                <h6 class="card-title mb-1 text-dark">{{ t.name }}</h6>
+                                {% if t.intervenant %}
+                                <small class="text-muted"><i class="fas fa-user me-1"></i>{{ t.intervenant.prenom }}</small>
+                                {% endif %}
+                            </div>
+                        </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="modal fade" id="modalAjoutTache" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title">Ajouter une tâche</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form action="{{ url_for('add_task') }}" method="POST">
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">Titre *</label>
+                        <input type="text" name="name" class="form-control" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Projet *</label>
+                        <select name="projet_id" class="form-select" required>
+                            {% for p in projets %}
+                            <option value="{{ p.id }}">{{ p.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Intervenant</label>
+                        <select name="intervenant_id" class="form-select">
+                            <option value="">-- Personne --</option>
+                            {% for i in intervenants %}
+                            <option value="{{ i.id }}">{{ i.prenom }} {{ i.nom }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label>Description</label>
+                        <textarea name="description" class="form-control"></textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label>Date fin</label>
+                        <input type="date" name="end_date" class="form-control">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="submit" class="btn btn-primary">Enregistrer</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modalEditTache" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-warning text-dark"> 
+                <h5 class="modal-title">Modifier la tâche</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            
+            <div class="modal-body">
+                <form id="form-edit-tache" action="{{ url_for('edit_task') }}" method="POST">
+                    <input type="hidden" name="task_id" id="edit_task_id">
+                    
+                    <div class="mb-3">
+                        <label class="form-label">Titre</label>
+                        <input type="text" name="name" id="edit_name" class="form-control" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Intervenant</label>
+                        <select name="intervenant_id" id="edit_intervenant" class="form-select">
+                            <option value="">-- Personne --</option>
+                            {% for i in intervenants %}
+                            <option value="{{ i.id }}">{{ i.prenom }} {{ i.nom }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label>Description</label>
+                        <textarea name="description" id="edit_description" class="form-control" rows="3"></textarea>
+                    </div>
+
+                    <div class="mb-3">
+                        <label>Date limite</label>
+                        <input type="date" name="end_date" id="edit_date" class="form-control">
+                    </div>
+                </form>
+            </div>
+
+            <div class="modal-footer d-flex justify-content-between">
+                <form action="{{ url_for('delete_task') }}" method="POST" onsubmit="return confirm('Êtes-vous sûr de vouloir supprimer cette tâche ?');">
+                    <input type="hidden" name="task_id" id="delete_task_id">
+                    <button type="submit" class="btn btn-danger">Supprimer</button>
+                </form>
+
+                <button type="submit" form="form-edit-tache" class="btn btn-warning">Enregistrer</button>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.14.0/Sortable.min.js"></script>
+
+<script>
+function remplirModale(bouton) {
+    const card = bouton.closest('.task-card');
+    
+    const fieldId = document.getElementById('edit_task_id');
+    const fieldName = document.getElementById('edit_name');
+    const fieldDesc = document.getElementById('edit_description');
+    const fieldInter = document.getElementById('edit_intervenant');
+    const fieldDate = document.getElementById('edit_date');
+    const fieldDelId = document.getElementById('delete_task_id');
+
+    if(fieldId) fieldId.value = card.getAttribute('data-id');
+    if(fieldName) fieldName.value = bouton.getAttribute('data-name');
+    if(fieldDesc) fieldDesc.value = bouton.getAttribute('data-description');
+    
+    if(fieldInter) fieldInter.value = card.getAttribute('data-i-id');
+    
+    if(fieldDate) fieldDate.value = bouton.getAttribute('data-date');
+    if(fieldDelId) fieldDelId.value = card.getAttribute('data-id');
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    
+    const btnShowMenu = document.getElementById('btn-show-menu');
+    const menuTypes = document.getElementById('menu-types');
+    const containerFilters = document.getElementById('active-filters');
+    const taskCards = document.querySelectorAll('.task-card');
+
+    const normalize = str => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+    if(btnShowMenu && menuTypes) {
+        btnShowMenu.addEventListener('click', (e) => {
+            e.stopPropagation();
+            
+            const activeTypes = Array.from(document.querySelectorAll('.filter-row')).map(r => r.dataset.filterType);
+            let visibleCount = 0;
+            
+            document.querySelectorAll('.menu-item').forEach(item => {
+                if(activeTypes.includes(item.dataset.type)) {
+                    item.style.display = 'none';
+                } else {
+                    item.style.display = 'block';
+                    visibleCount++;
+                }
+            });
+
+            const msgNo = document.getElementById('msg-no-filters');
+            if(msgNo) msgNo.style.display = (visibleCount === 0) ? 'block' : 'none';
+            
+            menuTypes.style.display = (menuTypes.style.display === 'block') ? 'none' : 'block';
+        });
+
+        document.addEventListener('click', () => {
+            menuTypes.style.display = 'none';
+        });
+    }
+
+    document.querySelectorAll('.menu-item').forEach(item => {
+        item.addEventListener('click', function() {
+            addFilter(this.dataset.type);
+        });
+    });
+
+    function addFilter(type) {
+        const tplId = 'tpl-' + type;
+        const template = document.getElementById(tplId);
+        if(!template) return;
+
+        const clone = template.content.cloneNode(true);
+        const row = clone.querySelector('.filter-row');
+        row.dataset.filterType = type;
+
+        row.querySelector('.btn-remove').addEventListener('click', () => {
+            row.remove();
+            applyFilters();
+        });
+
+        const input = row.querySelector('input');
+        input.addEventListener('input', applyFilters);
+
+        containerFilters.appendChild(row);
+        
+        setTimeout(() => input.focus(), 50);
+        applyFilters(); 
+    }
+
+    function applyFilters() {
+        const activeFilters = document.querySelectorAll('.filter-row');
+        
+        taskCards.forEach(card => {
+            let isVisible = true;
+            
+            activeFilters.forEach(filter => {
+                const type = filter.dataset.filterType; 
+                const input = filter.querySelector('input');
+                const valInput = normalize(input.value);
+                
+                if (valInput.length > 0) {
+                    let valCard = "";
+                    if(type === 'client') valCard = normalize(card.getAttribute('data-nom-client') || "");
+                    if(type === 'projet') valCard = normalize(card.getAttribute('data-nom-projet') || "");
+                    if(type === 'intervenant') valCard = normalize(card.getAttribute('data-nom-intervenant') || "");
+
+                    if (!valCard.includes(valInput)) {
+                        isVisible = false;
+                    }
+                }
+            });
+
+            card.style.display = isVisible ? 'block' : 'none';
+        });
+    }
+
+    ['todo', 'doing', 'done'].forEach(function(colId) {
+        var zone = document.getElementById(colId);
+        if(zone){
+            new Sortable(zone, {
+                group: 'partage', 
+                animation: 150,
+                onEnd: function (evt) {
+                    fetch('/task/update', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({ 
+                            'task_id': evt.item.getAttribute('data-id'), 
+                            'status': evt.to.getAttribute('data-statut') 
+                        })
+                    }).catch(err => console.error("Erreur mise à jour tache", err));
+                }
+            });
+        }
+    });
+});
+</script>
+{% endblock %}

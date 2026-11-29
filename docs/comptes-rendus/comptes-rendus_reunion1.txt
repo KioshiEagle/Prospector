@@ -1,0 +1,27 @@
+CR #1 : Réunion de Lancement et Découverte
+
+Date : 28 Octobre 2025
+
+Type : Visioconférence
+
+Ordre du jour : 
+•	Analyse du cahier des charges.
+•	Choix du Technique
+
+1. Contexte de la réunion
+Cette première réunion a été organisée pendant la période des vacances, pour démarrer le projet sur de bonnes bases. 
+L'objectif principal était de s'approprier le sujet.
+
+2. Analyse du Sujet:
+Nous avons effectué une lecture du cahier des charges pour lever les ambiguïtés.
+
+3.Choix Techniques:
+Pour répondre aux besoins identifiés, nous nous sommes accordés pour utiliser:
+•	Python/Flask
+•	HTML/CSS/JS
+•	bootstrap 
+•	SQLAlchemy
+
+4. Synthèse et Prochaines étapes
+•	L'équipe a validé la compréhension globale du projet.
+•	Prochaine réunion : Prévue le 3 novembre pour décider de l'architecture technique et la répartition précise des tâches.

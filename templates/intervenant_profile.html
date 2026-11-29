@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container mt-4">
+    <div class="card">
+        <div class="card-header">
+            <h2>Profil de {{ intervenant.prenom }} {{ intervenant.nom }}</h2>
+        </div>
+        <div class="card-body">
+            <p><strong>Email:</strong> {{ intervenant.email }}</p>
+            <p><strong>Téléphone:</strong> {{ intervenant.phone }}</p>
+            <p><strong>Statut:</strong> {{ intervenant.statut }}</p>
+            <p><strong>Année d'étude:</strong> {{ intervenant.school_year }}</p>
+            <p><strong>Filière:</strong> {{ intervenant.major }}</p>
+            <p><strong>Disponibilité:</strong> {{ intervenant.disponibilite }}</p>
+
+            <hr>
+
+            <h4>Compétences</h4>
+            {% if intervenant.competences %}
+                <ul>
+                {% for comp in intervenant.competences %}
+                    <li>{{ comp.competence.name }} - Niveau: {{ comp.niveau_competence }}/10</li>
+                {% endfor %}
+                </ul>
+            {% else %}
+                <p>Aucune compétence renseignée.</p>
+            {% endif %}
+
+            <hr>
+
+            <h4>Portfolios</h4>
+            {% if intervenant.portfolios %}
+                <ul>
+                {% for port in intervenant.portfolios %}
+                    <li><a href="{{ port.url }}" target="_blank">{{ port.portfolio.name }}</a></li>
+                {% endfor %}
+                </ul>
+            {% else %}
+                <p>Aucun portfolio renseigné.</p>
+            {% endif %}
+
+            <hr>
+
+            <h4>Documents</h4>
+            {% if intervenant.documents %}
+                <ul>
+                {% for doc in intervenant.documents %}
+                    {% if doc.filename %}
+                    <li><a href="{{ url_for('static', filename='uploads/' + doc.filename) }}" target="_blank">{{ doc.document.name }}</a></li>
+                    {% else %}
+                    <li>{{ doc.document.name }} (Fichier non téléversé)</li>
+                    {% endif %}
+                {% endfor %}
+                </ul>
+            {% else %}
+                <p>Aucun document renseigné.</p>
+            {% endif %}
+        </div>
+        <div class="card-footer">
+            <a href="{{ url_for('read_intervenants') }}" class="btn btn-secondary">Retour à la liste</a>
+            <a href="{{ url_for('edit_intervenant', intervenant_id=intervenant.id) }}" class="btn btn-primary">Modifier</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

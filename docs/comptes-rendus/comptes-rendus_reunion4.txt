@@ -1,0 +1,21 @@
+Compte rendu n°4 : Suivi de Projet
+Date : 30 Décembre 2025
+Participants : B Samuel, RADICE Roman, TRIOUX Marius, VENTE Jean-Charles
+Ordre du jour
+•	Vérification de l’avancement
+•	Tour de table sur l’état des développements
+•	Vérification de la cohérence du code
+•	Identification des points bloquants
+
+Synthèse de la réunion
+1. Avancement du projet
+Chaque participant a présenté l’état d’avancement de ses tâches respectives. Les développements progressent conformément au planning, avec quelques ajustements nécessaires sur certains modules.
+2. Cohérence du code
+Une vérification collective du code a permis d’identifier quelques incohérences mineures. Des actions correctives ont été décidées pour harmoniser les pratiques de développement et garantir la qualité du livrable.
+3. Points bloquants
+Plusieurs points bloquants ont été soulevés, notamment des difficultés techniques sur l’intégration de certaines fonctionnalités. Des solutions ont été proposées et des responsables désignés pour le suivi de ces actions.
+
+Actions à suivre
+•	Correction des incohérences de code par l’équipe technique
+•	Suivi des points bloquants et reporting lors de la prochaine réunion
+•	Mise à jour du planning en fonction des ajustements identifiés

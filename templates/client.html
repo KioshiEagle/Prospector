@@ -1,0 +1,288 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1>Liste des Clients</h1>
+    
+    <div class="dropdown">
+        <button class="btn btn-primary dropdown-toggle" type="button" id="dropdownMenuButton" data-bs-toggle="dropdown" aria-expanded="false">
+            <i class="fas fa-plus-circle me-2"></i>Nouveau Client
+        </button>
+        <ul class="dropdown-menu" aria-labelledby="dropdownMenuButton">
+            <li>
+                <a class="dropdown-item" href="{{ url_for('create_client') }}">
+                    <i class="fas fa-pen me-2 text-muted"></i>Ajouter manuellement
+                </a>
+            </li>
+            <li>
+                <a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#importModal">
+                    <i class="fas fa-file-csv me-2 text-success"></i>Importer un CSV
+                </a>
+            </li>
+            <li>
+        <a class="dropdown-item" href="{{ url_for('export_client') }}">
+            <i class="fas fa-file-export me-2 text-primary"></i>Exporter en CSV
+        </a>
+    </li>
+        </ul>
+    </div>
+    </div>
+
+    <div class="filter_controls mb-3">
+        <div class="add-filter-wrapper position-relative">
+            <button type="button" id="btn-show-menu" class="btn btn-secondary">
+                <i class="fas fa-filter"></i> Ajouter un filtre
+            </button>
+            <div id="menu-types" class="dropdown-menu" style="display: none; position: absolute; top: 100%; left: 0;">
+                <div class="dropdown-item menu-item" data-type="NomEntreprise">Nom de l'entreprise</div>
+                <div class="dropdown-item menu-item" data-type="Ville">Ville</div>
+                <div class="dropdown-item menu-item" data-type="CodePostal">Code Postal</div>
+                <div class="dropdown-item menu-item" data-type="Secteur">Secteur d'activité</div>
+                <div id="msg-no-filters" class="dropdown-item text-muted text-center fst-italic" style="display:none; cursor: default;">Plus de filtres disponibles</div>
+            </div>
+        </div>
+        <div id="active-filters" class="mt-2"></div>
+    </div>
+
+    <template id="tpl-text">
+        <div class="filter-row d-flex align-items-center gap-2 mb-2 p-2 border rounded bg-light">
+            <span class="label fw-bold">Filtre :</span>
+            <input type="text" class="form-control form-control-sm input-text" style="width: 200px;" placeholder="Tapez ici...">
+            <button class="btn-remove" style="margin-left: auto;">×</button>
+        </div>
+    </template>
+
+    <template id="tpl-secteur">
+        <div class="filter-row d-flex align-items-center gap-2 mb-2 p-2 border rounded bg-light">
+            <span class="label fw-bold">Secteur :</span>
+            <select class="form-select form-select-sm input-select" style="width: 200px;">
+                <option value="">Tout</option>
+                <option value="tech">Technologie</option>
+                <option value="sante">Santé</option>
+                <option value="finance">Finance</option>
+                <option value="immo">Immobilier</option>
+                </select>
+            <button class="btn-remove" style="margin-left: auto;">×</button>
+        </div>
+    </template>
+
+<div class="table-responsive bg-white rounded shadow-sm">
+    <table class="table table-hover mb-0">
+        <thead class="table-light">
+            <tr>
+                <th>Entreprise</th>
+                <th>Nom du Contact</th>
+                <th>Ville</th>
+                <th>Adresse</th>
+                <th>Code Postal</th>
+                <th>Telephone</th>
+                <th>Email</th>
+                <th>Site Internet</th>
+                <th>Secteur d'activité</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+    {% for client in clients %}
+    <tr class="client-row"
+        data-nom="{{ client.company_name|lower }}"
+        data-ville="{{ client.city|lower }}"
+        data-cp="{{ client.zip_code }}"
+        data-secteur="{{ client.activity_sector|lower if client.activity_sector else '' }}">
+
+        <td><a href="{{ url_for('profile_client', id=client.id) }}" class="fw-bold text-dark text-decoration-none">
+    {{ client.company_name }}
+</a></td>
+
+        <td>{{ client.contact_name or '-' }}</td>
+        <td>{{ client.city }}</td>
+        <td title="{{ client.address }}">{{ client.address[:20] + '...' if client.address and client.address|length > 20 else client.address }}</td>
+        <td>{{ client.zip_code }}</td>
+        <td>{{ client.phone or '-' }}</td>
+        <td>
+            {% if client.email %}
+                <span class="email-link" data-email="{{ client.email }}" title="Copier l'email">{{ client.email }}</span>
+            {% else %}-{% endif %}
+        </td>
+        <td>
+            {% if client.website %}
+                <a href="{{ client.website }}" target="_blank" class="text-secondary"><i class="fas fa-globe"></i></a>
+            {% else %}-{% endif %}
+        </td>
+        <td>
+            {% if client.activity_sector %}
+                <span class="badge bg-info text-dark">{{ client.activity_sector }}</span>
+            {% else %}-{% endif %}
+        </td>
+
+        <td class="text-end" style="white-space: nowrap;">
+            <a href="{{ url_for('edit_client', client_id=client.id) }}" class="btn btn-sm btn-outline-secondary me-1">
+                <i class="fas fa-pencil-alt"></i> Modifier
+            </a>
+
+            <form action="{{ url_for('delete_client', client_id=client.id) }}" method="POST" onsubmit="return confirm('Êtes-vous sûr de vouloir supprimer cet intervenant ?');" style="display: inline;">
+                            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-trash"></i></button>
+                        </form>
+        </td>
+    </tr>
+    {% else %}
+    <tr>
+        <td colspan="10" class="text-center py-4 text-muted">Aucun client enregistré.</td>
+    </tr>
+    {% endfor %}
+
+    <tr id="msg-aucun" style="display:none;">
+        <td colspan="10" class="text-center py-4 text-muted fst-italic">
+            Aucun résultat ne correspond à vos filtres.
+        </td>
+    </tr>
+</tbody>
+    </table>
+</div>
+<div class="modal fade" id="importModal" tabindex="-1" aria-labelledby="importModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="importModalLabel">Importer des clients (CSV)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      
+      <form action="{{ url_for('import_client') }}" method="POST" enctype="multipart/form-data">
+          <div class="modal-body">
+            <div class="alert alert-info py-2">
+                <small><i class="fas fa-info-circle"></i> Le fichier doit être séparé par des points-virgules (;).</small>
+            </div>
+            
+            <div class="mb-3">
+                <label for="file" class="form-label fw-bold">Choisir un fichier CSV</label>
+                <input class="form-control" type="file" id="file" name="file" accept=".csv" required>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+            <button type="submit" class="btn btn-success">Lancer l'import</button>
+          </div>
+          
+      </form>
+    </div>
+  </div>
+</div>
+
+    <script>
+document.addEventListener('DOMContentLoaded', function() {
+
+    const containerFilters = document.getElementById('active-filters');
+    const btnShowMenu = document.getElementById('btn-show-menu');
+    const menuTypes = document.getElementById('menu-types');
+    const msgAucun = document.getElementById('msg-aucun');
+
+    const rows = document.querySelectorAll('.client-row');
+
+    const normalize = str => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+    btnShowMenu.addEventListener('click', (e) => {
+        e.stopPropagation();
+
+        const filtresActifs = Array.from(document.querySelectorAll('.filter-row'))
+                                   .map(row => row.getAttribute('data-filter-type'));
+
+        const msgNoFilters = document.getElementById('msg-no-filters');
+        let visibleCount = 0;
+
+        document.querySelectorAll('.menu-item').forEach(item => {
+            const typeItem = item.getAttribute('data-type');
+            if (filtresActifs.includes(typeItem)) {
+                item.style.display = 'none';
+            } else {
+                item.style.display = 'block';
+                visibleCount++;
+            }
+        });
+
+        if(msgNoFilters) msgNoFilters.style.display = (visibleCount === 0) ? 'block' : 'none';
+        menuTypes.style.display = (menuTypes.style.display === 'block') ? 'none' : 'block';
+    });
+
+    document.addEventListener('click', () => menuTypes.style.display = 'none');
+
+    document.querySelectorAll('.menu-item').forEach(item => {
+        item.addEventListener('click', function() {
+            addFilterRow(this.getAttribute('data-type'), this.textContent);
+        });
+    });
+
+    function addFilterRow(type, label) {
+        const template = document.getElementById('tpl-text');
+        const clone = template.content.cloneNode(true);
+        const rowEl = clone.querySelector('.filter-row');
+
+        rowEl.setAttribute('data-filter-type', type);
+        rowEl.querySelector('.label').textContent = label + ' :';
+
+        rowEl.querySelector('.btn-remove').addEventListener('click', function() {
+            rowEl.remove();
+            applyFilters();
+        });
+
+        const input = rowEl.querySelector('input');
+        input.addEventListener('input', applyFilters);
+
+        containerFilters.appendChild(rowEl);
+        applyFilters();
+    }
+
+    function applyFilters() {
+        const activeRows = document.querySelectorAll('.filter-row');
+        let visibleCount = 0;
+
+        rows.forEach(tr => {
+            let isVisible = true;
+
+            activeRows.forEach(row => {
+                const type = row.getAttribute('data-filter-type');
+                const input = row.querySelector('input, select');
+                const valeurCherchee = normalize(input.value.trim());
+
+                if (valeurCherchee === "") return;
+
+                let dataAttr = '';
+                if (type === 'NomEntreprise') dataAttr = 'data-nom';
+                if (type === 'Ville') dataAttr = 'data-ville';
+                if (type === 'CodePostal') dataAttr = 'data-cp';
+                if (type === 'Secteur') dataAttr = 'data-secteur';
+                const valeurLigne = normalize(tr.getAttribute(dataAttr) || "");
+                if (!valeurLigne.includes(valeurCherchee)) {
+                    isVisible = false;
+                }
+            });
+
+            tr.style.display = isVisible ? '' : 'none';
+            if (isVisible) visibleCount++;
+        });
+
+        if(msgAucun) msgAucun.style.display = (visibleCount === 0) ? 'table-row' : 'none';
+    }
+
+    document.querySelectorAll('.email-link').forEach(span => {
+        span.addEventListener('click', function(e) {
+            const email = this.getAttribute('data-email');
+
+            navigator.clipboard.writeText(email).then(() => {
+
+                const msg = document.createElement('div');
+                msg.textContent = "Copié !";
+
+                msg.className = 'copy-feedback';
+
+                msg.style.top = (e.pageY + 15) + 'px';
+                msg.style.left = e.pageX + 'px';
+
+                document.body.appendChild(msg);
+                setTimeout(() => msg.remove(), 1000);
+
+            }).catch(err => console.error('Erreur', err));
+        });
+    });
+});
+</script>
+{% endblock %}

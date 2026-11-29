@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% macro render_field(field, extra_classes='') %}
+    <div class="mb-3">
+        {{ field.label(class="form-label") }}
+        {{ field(class="form-control " + extra_classes + (" is-invalid" if field.errors else "")) }}
+        {% if field.errors %}
+            <div class="invalid-feedback">
+                {% for error in field.errors %}
+                    <span>{{ error }}</span>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </div>
+{% endmacro %}
+
+{% block content %}
+<div class="card shadow-sm">
+    <div class="card-header bg-white">
+        <h2>{{ title }}</h2>
+    </div>
+    <div class="card-body">
+        <form method="POST" enctype="multipart/form-data">
+            {{ form.hidden_tag() }}
+            <div class="row mb-4">
+                <div class="col-md-6">
+                    <h4 class="text-primary mb-3">Informations Générales</h4>
+                    {{ render_field(form.company_name) }}
+                    {{ render_field(form.contact_name) }}
+                    {{ render_field(form.email) }}
+                    {{ render_field(form.phone) }}
+                    {{render_field(form.website)}}
+                    {{render_field(form.activity_sector)}}
+                </div>
+                
+                <div class="col-md-6">
+                    <h4 class="text-primary mb-3">Localisation</h4>
+                    {{ render_field(form.city) }}
+                    {{ render_field(form.zip_code) }}
+                    {{ render_field(form.address) }}
+                </div>
+            </div>
+
+            <hr>
+
+            <div class="d-grid gap-2 mt-5">
+                {{ form.submit(class="btn btn-success btn-lg") }}
+            </div>
+        </form>
+    </div>
+</div>
+
+
+<script type="text/javascript">
+    document.addEventListener('DOMContentLoaded', function () {
+        function updateIndices(prefix) {
+            const list = document.getElementById(`${prefix}-list`);
+            const rows = list.querySelectorAll('.subform-entry');
+
+            rows.forEach((row, i) => {
+                const inputs = row.querySelectorAll('[name]');
+
+                inputs.forEach(input => {
+                    const pattern = new RegExp(`^${prefix}-\\d+-`);
+                    
+                    const replacement = `${prefix}-${i}-`;
+
+                    input.name = input.name.replace(pattern, replacement);
+                    
+                    if (input.id) {
+                        input.id = input.id.replace(pattern, replacement);
+                    }
+                });
+            });
+        }
+
+        function addForm(prefix) {
+            const list = document.getElementById(`${prefix}-list`);
+            const template = document.getElementById(`${prefix}-template`);
+            
+            const newIndex = list.querySelectorAll('.subform-entry').length;
+            const newRow = template.cloneNode(true);
+            newRow.removeAttribute('id');
+            
+            newRow.innerHTML = newRow.innerHTML.replace(/__index__/g, newIndex);
+            list.appendChild(newRow);
+        }
+
+        function removeForm(button) {
+            const entry = button.closest('.subform-entry');
+            const listId = entry.parentElement.id;
+            const prefix = listId.replace('-list', '');
+
+            if (entry) {
+                entry.remove();
+                updateIndices(prefix);
+            }
+        }
+
+        document.querySelectorAll('.js-add-form').forEach(button => {
+            button.addEventListener('click', () => addForm(button.dataset.prefix));
+        });
+
+        document.querySelector('.card-body').addEventListener('click', function(event) {
+            if (event.target.classList.contains('js-remove-form')) {
+                removeForm(event.target);
+            }
+        });
+    });
+</script>
+
+{% endblock %}

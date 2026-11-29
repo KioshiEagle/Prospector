@@ -1,0 +1,19 @@
+Compte rendu n°3 : Réajustement et Intégration (Agilité)
+Date : 1er Décembre 2025
+Participants : B Samuel, RADICE Roman, TRIOUX Marius, VENTE Jean-Charles
+Ordre du jour : 
+•	Point d'avancement
+•	Intégration d'un nouveau membre
+
+1. Point d'étape
+Le socle technique est en place et les premiers développements des pôles A, B et C ont débuté conformément au planning.
+
+2. Agilité et Redistribution
+Suite à l'arrivée d'un nouveau collaborateur dans l'équipe, nous avons fait preuve d'agilité pour réorganiser la charge de travail sans freiner la dynamique en cours.
+Action : Redécoupage des fonctionnalités restantes pour créer un "Pôle D".
+Intégration : Le nouveau membre a été informé sur l'état actuel du projet et a été mis en charge d'un lot de tâches spécifiques (détachées des pôles initiaux) pour s'insérer rapidement dans le flux de production.
+
+3. Prochaines étapes
+•	Accompagner le nouveau membre dans la prise en main de ses missions et suivre son intégration au sein de l’équipe. 
+•	Poursuivre le développement des pôles en respectant le planning établi. 
+•	Organiser un point d’avancement lors de la prochaine réunion pour évaluer la progression et ajuster si nécessaire.

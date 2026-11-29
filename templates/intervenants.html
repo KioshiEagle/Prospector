@@ -1,0 +1,404 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1>Liste des Intervenants</h1>
+    <div class="dropdown">
+    <button class="btn btn-primary dropdown-toggle" type="button" id="dropdownIntervenant" data-bs-toggle="dropdown">
+        <i class="fas fa-user-plus me-2"></i>Gérer
+    </button>
+    <ul class="dropdown-menu">
+        <li>
+            <a class="dropdown-item" href="{{ url_for('create_intervenant') }}">
+                <i class="fas fa-plus me-2 text-muted"></i>Nouveau
+            </a>
+        </li>
+        <li>
+            <a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#importModal">
+                <i class="fas fa-file-csv me-2 text-success"></i>Importer CSV
+            </a>
+        </li>
+        <li>
+            <a class="dropdown-item" href="{{ url_for('export_intervenant') }}">
+                <i class="fas fa-file-export me-2 text-primary"></i>Exporter CSV
+            </a>
+        </li>
+    </ul>
+</div>
+
+<div class="modal fade" id="importModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Importer des Intervenants</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form action="{{ url_for('import_intervenant') }}" method="POST" enctype="multipart/form-data">
+          <div class="modal-body">
+            <div class="alert alert-info py-2"><small>Format CSV séparé par des points-virgules (;)</small></div>
+            <input class="form-control" type="file" name="file" accept=".csv" required>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+            <button type="submit" class="btn btn-success">Importer</button>
+          </div>
+      </form>
+    </div>
+  </div>
+</div>
+</div>
+
+<div class="filter_controls">
+    <div class="add-filter-wrapper">
+        <button type="button" id="btn-show-menu" class="btn btn-secondary">
+            <i class="fas fa-filter"></i> Ajouter un filtre
+        </button>
+        <div id="menu-types" class="dropdown-menu" style="display: none;">
+            <div class="menu-item" data-type="competence">Compétence</div>
+            <div class="menu-item" data-type="statut">Statut</div>
+
+            <div id="msg-no-filters" class="dropdown-item text-muted text-center fst-italic" style="display:none; cursor: default;">Plus de filtres disponibles</div>
+        </div>
+    </div>
+
+    <div id="active-filters"></div>
+</div>
+
+<template id="tpl-competence">
+    <div class="filter-row" data-filter-type="competence" style="align-items: flex-start;">
+        <span class="label" style="margin-top: 8px;">Compétences :</span>
+        <div class="comp-container" style="display: flex; flex-direction: column; gap: 5px;">
+            <div class="comp-criteria-row" style="display: flex; gap: 5px; align-items: center;">
+                <select class="input-comp-id form-select form-select-sm" style="width: 150px;">
+                    <option value="" disabled selected>Choisir...</option>
+                    {% for c in liste_competences %}
+                        <option value="{{ c.id }}">{{ c.name }}</option>
+                    {% endfor %}
+                </select>
+                <input type="number" class="input-comp-level form-control form-control-sm"
+                       placeholder="Niv" min="1" max="10" value="1" style="width: 60px;">
+                <button type="button" class="btn btn-sm btn-outline-danger btn-remove-crit" style="padding: 0 6px;" title="Retirer ce critère">&times;</button>
+            </div>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-primary btn-add-crit" title="Ajouter une compétence" style="margin-left: 5px;">+</button>
+        <button class="btn-remove" style="margin-left: auto;">×</button>
+    </div>
+</template>
+
+<template id="tpl-statut">
+    <div class="filter-row" data-filter-type="statut">
+        <span class="label">Statut :</span>
+
+        <div class="custom-multiselect">
+            <div class="select-trigger">Tous statuts</div><div class="select-options">
+                <label class="option-row">
+                    <input type="checkbox" value="FISE" checked>FISE</input>
+                </label>
+                <label class="option-row">
+                    <input type="checkbox" value="FISEA" checked>FISEA</input>
+                </label>
+                <label class="option-row ">
+                    <input type="checkbox" value="FISA" checked>FISA</input>
+                </label>
+            </div>
+        </div>
+        <button class="btn-remove">×</button>
+    </div>
+</template>
+
+<div class="table-responsive bg-white rounded shadow-sm">
+    <table class="table table-hover mb-0">
+        <thead class="table-light">
+            <tr>
+                <th>Nom</th>
+                <th>Email</th>
+                <th>Statut</th>
+                <th>Compétences</th>
+                <th>Docs</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for i in intervenants %}
+
+                {% set liste_data = [] %}
+                {% for c in i.competences %}
+                    {% set _ = liste_data.append(c.competence.id ~ '-' ~ c.niveau_competence) %}
+                {% endfor %}
+
+                <tr class="intervenant-row"
+                    data-statut="{{ i.statut|lower|trim }}"
+                    data-skills="{{ liste_data | join(' ') }}">
+
+                    <td><a href="{{ url_for('intervenant_profile', intervenant_id=i.id) }}" class="text-decoration-none">{{ i.nom }} {{ i.prenom }}</td>
+
+                    <td class="align-middle">{{ i.email }}</td>
+
+                    <td class="align-middle">
+                        <span class="badge bg-info text-white">{{ i.statut }}</span>
+                    </td>
+
+                    <td class="align-middle">
+                        {% for c in i.competences %}
+                            <div class="text-muted small" style="line-height: 1.4;">
+                                {{ c.competence.name }} ({{ c.niveau_competence }}/10)
+                            </div>
+                        {% endfor %}
+                    </td>
+
+                    <td class="align-middle">{{ i.documents|length }}</td>
+
+                    <td class="align-middle text-end">
+                        <div class="btn-group" role="group">
+                            <a href="{{ url_for('edit_intervenant', intervenant_id=i.id) }}" class="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1">
+                                <i class="fas fa-pencil-alt"></i> Modifier
+                            </a>
+                            <form action="{{ url_for('delete_intervenant', intervenant_id=i.id) }}" method="POST" onsubmit="return confirm('Êtes-vous sûr ?');" style="display: inline;">
+                                <button type="submit" class="btn btn-sm btn-outline-danger ms-1">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+            {% else %}
+                <tr>
+                    <td colspan="6" class="text-center py-4">Aucun intervenant enregistré.</td>
+                </tr>
+            {% endfor %}
+
+            <tr id="msg-aucun" style="display:none;">
+                <td colspan="6" class="text-center py-4 text-muted font-italic">
+                    Aucun résultat ne correspond à vos filtres.
+                </td>
+            </tr>
+        </tbody>
+    </table>
+</div>
+
+    <script>
+document.addEventListener('DOMContentLoaded', function() {
+
+    const containerFilters = document.getElementById('active-filters');
+    const btnShowMenu = document.getElementById('btn-show-menu');
+    const menuTypes = document.getElementById('menu-types');
+    const msgAucun = document.getElementById('msg-aucun');
+    const rows = document.querySelectorAll('.intervenant-row');
+    const removeAccents = str => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+    btnShowMenu.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const filtresActifs = Array.from(document.querySelectorAll('.filter-row'))
+                                   .map(row => row.getAttribute('data-filter-type'));
+        const msgNoFilters = document.getElementById('msg-no-filters');
+        let visibleCount = 0;
+        document.querySelectorAll('.menu-item').forEach(item => {
+            const typeItem = item.getAttribute('data-type');
+            if (filtresActifs.includes(typeItem)) {
+                item.style.display = 'none';
+            } else {
+                item.style.display = 'block';
+                visibleCount++;
+            }
+        });
+        if (visibleCount === 0) {
+            if(msgNoFilters) msgNoFilters.style.display = 'block';
+        } else {
+            if(msgNoFilters) msgNoFilters.style.display = 'none';
+        }
+        menuTypes.style.display = (menuTypes.style.display === 'block') ? 'none' : 'block';
+    });
+
+    document.addEventListener('click', () => menuTypes.style.display = 'none');
+
+    document.querySelectorAll('.menu-item').forEach(item => {
+        item.addEventListener('click', function() {
+            const type = this.getAttribute('data-type');
+            addFilterRow(type);
+        });
+    });
+
+    function addFilterRow(type) {
+        const template = document.getElementById('tpl-' + type);
+        const clone = template.content.cloneNode(true);
+        const row = clone.querySelector('.filter-row');
+        row.querySelector('.btn-remove').addEventListener('click', function() {
+            row.remove();
+            applyFilters();
+        });
+        if (type === 'statut') {
+            const dropdown = row.querySelector('.custom-multiselect');
+            const trigger = dropdown.querySelector('.select-trigger');
+            const options = dropdown.querySelector('.select-options');
+            const checkboxes = options.querySelectorAll('input[type="checkbox"]');
+            trigger.addEventListener('click', function(e) {
+                e.stopPropagation();
+                document.querySelectorAll('.custom-multiselect.open').forEach(d => {
+                    if(d !== dropdown) d.classList.remove('open');
+                });
+                dropdown.classList.toggle('open');
+            });
+            options.addEventListener('click', function(e) {
+                e.stopPropagation();
+            });
+            checkboxes.forEach(box => {
+                box.addEventListener('change', function() {
+                    updateTriggerText();
+                    applyFilters();
+                });
+            });
+            function updateTriggerText() {
+                const checked = Array.from(checkboxes).filter(c => c.checked);
+                if (checked.length === 0) {
+                    trigger.textContent = "Aucun sélectionné";
+                } else if (checked.length === checkboxes.length) {
+                    trigger.textContent = "Tous sélectionnés";
+                } else {
+                    trigger.textContent = checked.map(c => c.parentNode.textContent.trim()).join(', ');
+                }
+            }
+        }
+        if (type === 'competence') {
+            const containerCriteria = row.querySelector('.comp-container');
+            const btnAddCrit = row.querySelector('.btn-add-crit');
+
+            function updateCompetenceOptions() {
+                const allSelects = containerCriteria.querySelectorAll('.input-comp-id');
+                const allRows = containerCriteria.querySelectorAll('.comp-criteria-row');
+                const selectedValues = Array.from(allSelects)
+                                            .map(s => s.value)
+                                            .filter(v => v !== "");
+                allSelects.forEach(select => {
+                    const options = select.querySelectorAll('option');
+                    options.forEach(opt => {
+                        if (selectedValues.includes(opt.value) && select.value !== opt.value) {
+                            opt.disabled = true;
+                            opt.style.display = 'none';
+                        } else {
+                            opt.disabled = false;
+                            opt.style.display = '';
+                        }
+                    });
+                });
+
+                allRows.forEach(row => {
+                    const btnDel = row.querySelector('.btn-remove-crit');
+                    if (allRows.length === 1) {
+                        btnDel.style.display = 'none';
+                    } else {
+                        btnDel.style.display = '';
+                    }
+                });
+
+                if (allSelects.length > 0) {
+                    const totalCompetences = allSelects[0].querySelectorAll('option').length - 1;
+                    const nombreLignes = allSelects.length;
+                    if (nombreLignes >= totalCompetences) {
+                        btnAddCrit.style.display = 'none';
+                    } else {
+                        btnAddCrit.style.display = '';
+                    }
+                }
+            }
+
+            function attachEvents(criteriaRow) {
+                const select = criteriaRow.querySelector('.input-comp-id');
+                const input = criteriaRow.querySelector('.input-comp-level');
+                const btnDel = criteriaRow.querySelector('.btn-remove-crit');
+
+                select.addEventListener('change', function() {
+                    updateCompetenceOptions();
+                    applyFilters();
+                });
+                input.addEventListener('input', applyFilters);
+                btnDel.addEventListener('click', function() {
+                    if (containerCriteria.querySelectorAll('.comp-criteria-row').length > 1) {
+                        criteriaRow.remove();
+                        updateCompetenceOptions();
+                        applyFilters();
+                    }
+                });
+            }
+
+            attachEvents(row.querySelector('.comp-criteria-row'));
+            updateCompetenceOptions();
+
+            btnAddCrit.addEventListener('click', function() {
+                const firstRow = row.querySelector('.comp-criteria-row');
+                const newRow = firstRow.cloneNode(true);
+                newRow.querySelector('.input-comp-level').value = 1;
+                const select = newRow.querySelector('.input-comp-id');
+                select.selectedIndex = 0;
+                select.querySelectorAll('option').forEach(o => { o.disabled = false; o.style.display = ''; });
+                containerCriteria.appendChild(newRow);
+                attachEvents(newRow);
+                updateCompetenceOptions();
+                applyFilters();
+            });
+        }
+
+        containerFilters.appendChild(row);
+
+        document.addEventListener('click', function() {
+            document.querySelectorAll('.custom-multiselect.open').forEach(d => d.classList.remove('open'));
+        });
+        applyFilters();
+    }
+
+    function applyFilters() {
+        const activeRows = document.querySelectorAll('.filter-row');
+        let visibleCount = 0;
+
+        rows.forEach(tr => {
+            let isVisible = true;
+            activeRows.forEach(row => {
+                const type = row.getAttribute('data-filter-type');
+
+                if (type === 'statut') {
+                    const dropdown = row.querySelector('.custom-multiselect');
+                    const checkedBoxes = dropdown.querySelectorAll('input[type="checkbox"]:checked');
+                    const statusAutorises = Array.from(checkedBoxes).map(cb => removeAccents(cb.value.toLowerCase()));
+
+                    const valRow = removeAccents((tr.getAttribute('data-statut') || "").toLowerCase());
+
+                    if (statusAutorises.length === 0) {
+                        isVisible = false;
+                    }
+                    else if (!statusAutorises.includes(valRow)) {
+                        isVisible = false;
+                    }
+                }
+                if (type === 'competence') {
+                    const criteriaRows = row.querySelectorAll('.comp-criteria-row');
+                    const skillsStr = tr.getAttribute('data-skills');
+
+                    const matchAllCriteria = Array.from(criteriaRows).every(critRow => {
+                        const rawId = critRow.querySelector('.input-comp-id').value;
+                        if (rawId === "") return true;
+                        if (!skillsStr) return false;
+
+                        const skillsArr = skillsStr.split(' ');
+                        const idDemande = parseInt(rawId);
+                        const nivDemande = parseInt(critRow.querySelector('.input-comp-level').value) || 0;
+
+                        return skillsArr.some(s => {
+                            const parts = s.split('-');
+                            return parseInt(parts[0]) === idDemande && parseInt(parts[1]) >= nivDemande;
+                        });
+                    });
+
+                    if (!matchAllCriteria) isVisible = false;
+                }
+            });
+
+            tr.style.display = isVisible ? '' : 'none';
+            if (isVisible) visibleCount++;
+        });
+
+        if(msgAucun) {
+            msgAucun.style.display = (visibleCount === 0) ? 'table-row' : 'none';
+        }
+    }
+});
+</script>
+{% endblock %}

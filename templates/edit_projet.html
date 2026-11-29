@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+
+{% macro render_field(field, extra_classes='') %}
+    <div class="mb-3">
+        {{ field.label(class="form-label") }}
+        {{ field(class="form-control " + extra_classes + (" is-invalid" if field.errors else "")) }}
+        {% if field.errors %}
+            <div class="invalid-feedback">
+                {% for error in field.errors %}
+                    <span>{{ error }}</span>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </div>
+{% endmacro %}
+
+{% block content %}
+<div class="card shadow-sm">
+    <div class="card-header bg-white">
+        <h2>{{ title }}</h2>
+    </div>
+    <div class="card-body">
+        <form method="POST" enctype="multipart/form-data">
+            {{ form.hidden_tag() }}
+            <div class="row mb-4">
+                <div class="col-md-6">
+                    <h4 class="text-primary mb-3">Informations Générales</h4>
+                    {{ render_field(form.name) }}
+                    {{ render_field(form.client_id) }}
+                    {{ render_field(form.start_date) }}
+                    {{ render_field(form.end_date) }}
+                    {{ render_field(form.description) }}
+                    {{ render_field(form.intervenants) }}
+                    {{ render_field(form.status) }}
+            </div>
+            <div class="mb-4 bg-light p-3 rounded">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h4 class="text-primary">Compétences Requises</h4>
+        <button type="button" class="btn btn-outline-primary js-add-form" data-prefix="competences">
+            Ajouter un besoin
+        </button>
+    </div>
+    <div id="competences-list">
+        {% for subform in form.competences %}
+            <div class="subform-entry row align-items-end mb-2 border-bottom pb-2">
+                {{ subform.csrf_token }}
+                <div class="col-md-6">
+                    <label class="form-label small">Compétence</label>
+                    {{ subform.competence_id(class="form-select", choices=form.all_competences) }}
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small">Niveau Min.</label>
+                    {{ subform.niveau_requis(class="form-control", placeholder="Niveau requis") }}
+                </div>
+                <div class="col-md-2">
+                    <button type="button" class="btn btn-danger w-100 js-remove-form">Supprimer</button>
+                </div>
+            </div>
+        {% endfor %}
+    </div>
+</div>
+            <div class="d-grid gap-2 mt-5">
+                {{ form.submit(class="btn btn-success btn-lg") }}
+            </div>
+            
+        </form>
+    </div>
+</div>
+
+<div style="display:none;">
+    <div id="competences-template" class="subform-entry row align-items-end mb-2 border-bottom pb-2">
+        <div class="col-md-6">
+            <label class="form-label small">Compétence</label>
+            <select class="form-select" name="competences-__index__-competence_id">
+                {% for id, name in form.all_competences %}
+                    <option value="{{ id }}">{{ name }}</option>
+                {% endfor %}
+            </select>            
+        </div>
+        <div class="col-md-4">
+            <label class="form-label small">Niveau</label>
+            <input class="form-control" type="number" name="competences-__index__-niveau_requis" value="5">
+        </div>
+        <div class="col-md-2">
+            <button type="button" class="btn btn-danger w-100 js-remove-form">
+                Supprimer
+            </button>
+        </div>
+    </div>
+
+    <div id="portfolios-template" class="subform-entry row align-items-end mb-2 border-bottom pb-2">
+        <div class="col-md-4">
+            <label class="form-label small">Type</label>
+            <select class="form-select" name="portfolios-__index__-portfolio_id">
+                {% for id, name in form.all_portfolios %}
+                    <option value="{{ id }}">{{ name }}</option>
+                {% endfor %}
+            </select>            
+        </div>
+        <div class="col-md-6">
+            <label class="form-label small">URL</label>
+            <input class="form-control" type="text" name="portfolios-__index__-url">
+        </div>
+        <div class="col-md-2">
+            <button type="button" class="btn btn-danger w-100 js-remove-form">
+                Supprimer
+            </button>
+        </div>
+    </div>
+    
+    <div id="documents-template" class="subform-entry row align-items-end mb-2 border-bottom pb-2">
+         <div class="col-md-4">
+            <label class="form-label small">Type Doc</label>
+            <select class="form-select" name="documents-__index__-document_id">
+                {% for id, name in form.all_documents %}
+                    <option value="{{ id }}">{{ name }}</option>
+                {% endfor %}
+            </select>            
+        </div>
+        <div class="col-md-6">
+             <label class="form-label small">Fichier</label>
+             <input class="form-control" type="file" name="documents-__index__-document">
+        </div>
+        <div class="col-md-2">
+            <button type="button" class="btn btn-danger w-100 js-remove-form">
+                Supprimer
+            </button>
+        </div>
+    </div>
+
+</div>
+
+<script type="text/javascript">
+    document.addEventListener('DOMContentLoaded', function () {
+        function updateIndices(prefix) {
+            const list = document.getElementById(`${prefix}-list`);
+            const rows = list.querySelectorAll('.subform-entry');
+
+            rows.forEach((row, i) => {
+                const inputs = row.querySelectorAll('[name]');
+
+                inputs.forEach(input => {
+                    const pattern = new RegExp(`^${prefix}-\\d+-`);
+                    
+                    const replacement = `${prefix}-${i}-`;
+
+                    input.name = input.name.replace(pattern, replacement);
+                    
+                    if (input.id) {
+                        input.id = input.id.replace(pattern, replacement);
+                    }
+                });
+            });
+        }
+
+        function addForm(prefix) {
+            const list = document.getElementById(`${prefix}-list`);
+            const template = document.getElementById(`${prefix}-template`);
+            
+            const newIndex = list.querySelectorAll('.subform-entry').length;
+            const newRow = template.cloneNode(true);
+            newRow.removeAttribute('id');
+            
+            newRow.innerHTML = newRow.innerHTML.replace(/__index__/g, newIndex);
+            list.appendChild(newRow);
+        }
+
+        function removeForm(button) {
+            const entry = button.closest('.subform-entry');
+            const listId = entry.parentElement.id;
+            const prefix = listId.replace('-list', '');
+
+            if (entry) {
+                entry.remove();
+                updateIndices(prefix);
+            }
+        }
+
+        document.querySelectorAll('.js-add-form').forEach(button => {
+            button.addEventListener('click', () => addForm(button.dataset.prefix));
+        });
+
+        document.querySelector('.card-body').addEventListener('click', function(event) {
+            if (event.target.classList.contains('js-remove-form')) {
+                removeForm(event.target);
+            }
+        });
+    });
+</script>
+
+{% endblock %}

@@ -1,0 +1,31 @@
+CR #2 : Organisation Stratégique et Architecture
+
+Date : 3 novembre 2025
+
+Ordre du jour : 
+•	Stratégie de développement
+•	répartition des tâches
+•	modélisation des données
+
+1. Stratégie de Développement :
+Pour éviter d'être bloqués sur une partie, nous avons choisi d'avoir une répartition verticale des tâches.
+Chaque développeur est responsable d'une fonctionnalité complète, de la base de données jusqu'à l'interface utilisateur.
+Outils: Nous utiliserons Trello pour le suivi des tâches 
+
+2. Répartition des tâches 
+Le projet a été découpé en un socle commun et trois pôles fonctionnels indépendant.
+Le socle commun: L'initialisation du projet Flask et la configuration de la base de données.
+Attribution des pôles :
+    - Roman : Pôle "Utilisateurs & Matching" (CRUD Intervenant, Profils, Algorithme de "Matching").
+    - Samuel : Pôle "Clients & Prospection" (CRUD Client, Historique interactions).
+    - Jean-Charles : Pôle "Projets & Missions" (CRUD Projet, historique des missions).
+
+3. Modélisation des données
+Nous avons validé le schéma relationnel de la base de données.
+
++ SCHEMA
+
+4. Plan d'action
+•	Mise en place du repo Git + Squelette Flask
+•	Création des modèles BDD
+•	Maquettage rapide des vues

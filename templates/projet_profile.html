@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container py-4">
+    <a href="{{ url_for('read_projets') }}" class="btn btn-outline-secondary mb-3">
+        <i class="fas fa-arrow-left"></i> Retour aux projets
+    </a>
+
+    <div class="card shadow-sm">
+        <div class="card-header bg-success text-white d-flex justify-content-between align-items-center">
+            <h3 class="mb-0">{{ projet.name }}</h3>
+            <span class="badge bg-light text-dark">{{ projet.status }}</span>
+        </div>
+        <div class="card-body">
+            <div class="row">
+                <div class="col-md-8">
+                    <h5 class="text-muted mb-3">Description</h5>
+                    <p class="lead">{{ projet.description }}</p>
+                    
+                    <hr>
+                    
+                    <h5 class="text-muted mb-3">Équipe sur le projet</h5>
+                    <div class="row">
+                        {% if projet.intervenants %}
+                            {% for liaison in projet.intervenants %}
+                            <div class="col-md-6 mb-2">
+                                <div class="d-flex align-items-center border rounded p-2">
+                                    <div class="bg-light rounded-circle p-2 me-2">
+                                        <i class="fas fa-user"></i>
+                                    </div>
+                                    <div>
+                                        <strong>
+                                            <a href="{{ url_for('edit_intervenant', intervenant_id=liaison.intervenant.id) }}" class="text-decoration-none text-dark">
+                                                {{ liaison.intervenant.prenom }} {{ liaison.intervenant.nom }}
+                                            </a>
+                                        </strong><br>
+                                        <small class="text-muted">{{ liaison.intervenant.major }}</small>
+                                    </div>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        {% else %}
+                            <p class="text-muted fst-italic">Aucun intervenant assigné.</p>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="col-md-4 border-start">
+                    <div class="mb-4">
+                        <h6 class="fw-bold text-uppercase text-muted small">Dates</h6>
+                        <ul class="list-unstyled">
+                            <li class="mb-2"><i class="fas fa-play text-success me-2"></i> Début : <strong>{{ projet.start_date.strftime('%d/%m/%Y') if projet.start_date else 'N/A' }}</strong></li>
+                            <li><i class="fas fa-flag-checkered text-danger me-2"></i> Fin : <strong>{{ projet.end_date.strftime('%d/%m/%Y') if projet.end_date else 'N/A' }}</strong></li>
+                        </ul>
+                    </div>
+
+                    <div class="alert alert-light border">
+                        <h6 class="fw-bold text-uppercase text-muted small mb-2">Client</h6>
+                        {% if projet.client %}
+                            <h5 class="text-primary mb-1">{{ projet.client.company_name }}</h5>
+                            <p class="small mb-2">{{ projet.client.contact_name }}</p>
+                            <a href="{{ url_for('profile_client', id=projet.client.id) }}" class="btn btn-sm btn-outline-primary w-100">
+                                Voir la fiche client
+                            </a>
+                        {% else %}
+                            <span class="text-muted">Aucun client lié</span>
+                        {% endif %}
+                    </div>
+
+                    <div class="d-grid gap-2 mt-4">
+                        <a href="{{ url_for('edit_projet', projet_id=projet.id) }}" class="btn btn-warning">
+                            <i class="fas fa-pen"></i> Modifier le projet
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

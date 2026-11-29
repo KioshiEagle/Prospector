@@ -1,0 +1,199 @@
+body {
+    margin: 0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    background-color: #f6f8fa;
+    color: #333;
+}
+html, body {
+    height: 100%;
+    margin: 0;
+}
+
+
+body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh; 
+}
+
+
+main, .container-fluid {
+    flex: 1;
+}
+
+
+.navbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background-color: #004aad;
+    padding: 10px 20px;
+}
+
+.navbar a {
+    color: white;
+    text-decoration: none;
+    margin-left: 15px;
+}
+
+.navbar a:hover {
+    text-decoration: underline;
+}
+
+
+.hero {
+    padding: 50px;
+    text-align: center;
+}
+
+footer {
+    background-color: #222;
+    color: white;
+    text-align: center;
+    padding: 10px;
+    margin-top: 40px;
+}
+.page {
+  padding: 40px;
+  max-width: 900px;
+  margin: auto;
+}
+
+.page h1 {
+  color: #004aad;
+  border-bottom: 2px solid #004aad;
+  padding-bottom: 5px;
+}
+
+.page p, .page ul {
+  font-size: 1.1em;
+  line-height: 1.6;
+}
+
+.filter-controls { margin-bottom: 20px; }
+.add-filter-wrapper { position: relative; display: inline-block; margin-top: 10px; }
+
+#active-filters { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+.filter-row {
+    background: #f1f3f5; border: 1px solid #ddd; padding: 8px 15px;
+    border-radius: 50px; display: inline-flex; align-items: center; gap: 10px; width: fit-content;
+}
+
+.btn-remove {
+    background: #fc4343;
+    color: white;
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+
+    width: 24px;
+    height: 24px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    line-height: 1;
+    font-size: 14px;
+    transition: background 0.2s;
+}
+
+.dropdown-menu {
+    position: absolute; top: 100%; left: 0; background: white;
+    border: 1px solid #ccc; border-radius: 4px; z-index: 100; min-width: 150px;
+}
+.menu-item { padding: 10px; cursor: pointer; }
+.menu-item:hover { background: #f8f9fa; }
+
+.custom-multiselect {
+    position: relative;
+    width: 200px;
+    font-size: 0.9em;
+}
+
+.select-trigger {
+    background: white;
+    border: 1px solid #ccc;
+    padding: 5px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    position: relative;
+    background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%23007CB2%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E');
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.select-options {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: white;
+    border: 1px solid #ccc;
+    border-top: none;
+    z-index: 999;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+/* Quand on ajoute la classe 'open', on affiche */
+.custom-multiselect.open .select-options {
+    display: block;
+}
+
+/* Style des options individuelles */
+.option-row {
+    display: block;
+    padding: 8px 10px;
+    cursor: pointer;
+    border-bottom: 1px solid #eee;
+}
+.option-row:hover {
+    background-color: #f1f3f5;
+}
+
+.email-link {
+    font-weight: bold;
+    text-decoration: underline;
+    cursor: pointer;
+    color: #212529;
+    transition: color 0.2s;
+}
+
+.email-link:hover {
+    color: #0d6efd;
+}
+
+.copy-feedback {
+    position: absolute;
+    background-color: #333;
+    color: #fff;
+    padding: 5px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 10000;
+
+    animation: fadeUpOut 1s forwards;
+}
+
+@keyframes fadeUpOut {
+    0% {
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
+    70% {
+        opacity: 1;
+        transform: translate(-50%, -10px);
+    }
+    100% {
+        opacity: 0;
+        transform: translate(-50%, -20px);
+    }
+}
