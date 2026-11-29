@@ -6,6 +6,8 @@ Projet de groupe réalisé dans le cadre du module **PPII** à TELECOM Nancy (oc
 
 ![Python](https://img.shields.io/badge/Python-3.12-blue) ![Flask](https://img.shields.io/badge/Flask-3.1-lightgrey) ![SQLite](https://img.shields.io/badge/SQLite-SQLAlchemy-003B57)
 
+![Tableau de bord : Kanban des missions et compteurs](docs/captures/dashboard.png)
+
 ---
 
 ## Fonctionnalités
@@ -16,6 +18,14 @@ Projet de groupe réalisé dans le cadre du module **PPII** à TELECOM Nancy (oc
 - **Matching** : appariement stable intervenants ↔ projets par l'algorithme de Gale-Shapley ([algo.py](algo.py)), à partir des compétences requises et des compétences déclarées.
 - **Recherche & filtres** transverses (compétence, statut, date).
 - **Authentification** : e-mail et mot de passe (hash scrypt) ou Google OAuth, rôles `admin` / `member`.
+
+### Aperçu
+
+| Matching Gale-Shapley | Fiche projet |
+|---|---|
+| ![Résultat du matching intervenants ↔ projets](docs/captures/matching.png) | ![Fiche projet avec tâches et intervenants](docs/captures/projet.png) |
+
+*Captures réalisées avec le jeu de données fictif fourni.*
 
 ## Stack
 
