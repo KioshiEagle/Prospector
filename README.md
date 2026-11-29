@@ -2,7 +2,9 @@
 
 Plateforme web de gestion qui relie trois entités : les **clients** (entreprises), les **projets** (missions) et les **intervenants** (étudiants). Elle propose un algorithme de **matching Gale-Shapley** pour affecter les intervenants aux missions.
 
-Projet de groupe réalisé dans le cadre du module **PPII** à TELECOM Nancy (octobre 2025 à janvier 2026).
+Projet de groupe réalisé dans le cadre du module **PPII** à TELECOM Nancy (octobre 2025 à janvier 2026). Après le rendu, j'ai poursuivi seul un travail de **montée en charge** : l'application tient une base environ 400 fois plus grosse avec un débit environ 20 fois plus élevé (voir [plus bas](#après-le-projet--montée-en-charge-travail-personnel)).
+
+La version rendue à la fin du projet, sans ce travail, est conservée sous le tag [`v1.0-rendu`](../../tree/v1.0-rendu).
 
 ![Python](https://img.shields.io/badge/Python-3.12-blue) ![Flask](https://img.shields.io/badge/Flask-3.1-lightgrey) ![SQLite](https://img.shields.io/badge/SQLite-SQLAlchemy-003B57)
 
@@ -34,8 +36,9 @@ Projet de groupe réalisé dans le cadre du module **PPII** à TELECOM Nancy (oc
 | Backend | Python, Flask, Flask-Login, Flask-WTF, Flask-Dance (Google OAuth) |
 | Données | SQLite via Flask-SQLAlchemy, Flask-Migrate |
 | Admin | Flask-Admin |
+| Serveur | granian (WSGI) |
 | Frontend | Jinja2, Bootstrap |
-| Tests | pytest (tests unitaires de l'algorithme et tests fonctionnels de l'app) |
+| Tests | pytest (tests unitaires de l'algorithme et tests fonctionnels de l'app), Locust (tests de charge) |
 
 ## Équipe
 
@@ -92,7 +95,7 @@ granian --interface wsgi --workers 1 --blocking-threads 2 --runtime-mode st --ho
 * `--blocking-threads 2` : 2 threads Python par processus ; davantage dégrade la latence (contention sur le GIL).
 * `--runtime-mode st` : le réseau est géré par un runtime Rust à un seul thread, sans synchronisation entre threads. En WSGI, le mode `auto` choisirait `mt`, il faut donc le préciser.
 
-Mesures et explications : `test_load/JOURNAL.md`, étape 14.
+Mesures et explications : [test_load/JOURNAL.md](test_load/JOURNAL.md), étape 14.
 
 Au premier lancement, la base SQLite est créée et remplie avec le jeu de données fictif de [init_bdd.sql](init_bdd.sql). Pour vous connecter, créez un compte depuis la page de connexion.
 
@@ -105,23 +108,43 @@ pytest
 
 ---
 
+## Après le projet : montée en charge (travail personnel)
+
+Travail réalisé **seul, après le rendu**, pour apprendre la méthode de montée en charge sur une application existante sans la réécrire : mesurer, trouver le goulot, corriger, remesurer.
+
+| | Code rendu | Après le travail de performance |
+|---|---|---|
+| Base de test | 500 intervenants | 200 000 intervenants, 1,5 million de tâches |
+| Débit maximal (1 worker, Mac M4) | ~14 req/s | **~290 req/s** |
+| Coût moyen d'une requête | | 3,6 ms (p95 ≈ 27 ms) |
+| Code de l'application | 4 110 lignes | 5 104 lignes (+24 %) |
+
+Principaux leviers :
+- **Serveur de production** (gunicorn puis granian) à la place du serveur de développement de Flask, mode debug désactivé.
+- **Accès aux données** : pagination et filtres faits en SQL plutôt qu'en JavaScript, index choisis à partir des requêtes réelles, suppression des requêtes N+1 (`selectinload`), compteurs précalculés, passage des pages en lecture seule de l'ORM à **SQLAlchemy Core**. Les 45 pages comparées sont identiques au caractère près avant et après.
+- **Outillage de mesure** maison dans [test_load/](test_load/) : scénario Locust, génération de données réalistes, coût par route (`cout_routes.py`), détection des N+1 et des index manquants.
+
+À lire :
+- [test_load/BILAN_BRANCHE_PERF.md](test_load/BILAN_BRANCHE_PERF.md) : bilan chiffré et répartition du code ajouté.
+- [test_load/JOURNAL.md](test_load/JOURNAL.md) : journal de l'apprentissage, impasses comprises (PyPy plus lent, seuils faussés par des données synthétiques, etc.).
+
+---
+
 ## Limites connues (audit de sécurité a posteriori)
 
-Le code est publié **tel qu'il a été rendu** à la fin du projet. Je l'ai relu ensuite avec un regard sécurité. Les points ci-dessous sont connus et documentés volontairement : ils ne sont pas corrigés pour garder le travail étudiant d'origine. **Ne pas déployer cette application en l'état.**
+J'ai relu le code ensuite avec un regard sécurité. Les failles de l'application rendue sont documentées ci-dessous **volontairement**, pour garder le travail étudiant d'origine lisible. Deux points critiques ont été corrigés pendant le travail de performance ; les autres restent ouverts. **Ne pas déployer cette application en l'état.**
 
-> **Sur la branche `perf`** (travail personnel postérieur au projet), les numéros de ligne ci-dessous renvoient à `main`. Sont déjà corrigés sur `perf` : l'accès à Flask-Admin (réservé aux admins connectés, voir `ReserveAuxAdmins` dans `models.py`), le mode debug (piloté par `FLASK_DEBUG`, écoute sur `127.0.0.1`) et le `print` de debug du décorateur. Les autres points restent ouverts.
-
-| Gravité | Problème | Emplacement | Correction attendue |
+| Gravité | Problème | Emplacement | Statut / correction attendue |
 |---|---|---|---|
-| Critique | **Interface Flask-Admin sans contrôle d'accès** : `/admin/user/` et `/admin/role/` sont accessibles sans être connecté, ce qui permet de modifier les rôles et de devenir admin | [app.py:30-34](app.py#L30-L34), [models.py:214](models.py#L214) | `is_accessible()` / `inaccessible_callback()` sur les vues, `AdminIndexView` protégé |
-| Critique | **Mode debug exposé sur le réseau** (`debug=True`, `host='0.0.0.0'`) : la console Werkzeug permet l'exécution de code à distance | [app.py:855](app.py#L855) | Debug piloté par variable d'environnement, écoute sur `127.0.0.1`, serveur WSGI (gunicorn) en production |
-| Élevée | **`SECRET_KEY` codée en dur et triviale** : les cookies de session peuvent être forgés | [app.py:24](app.py#L24) | Clé aléatoire lue dans l'environnement, refus de démarrer sans elle |
-| Élevée | **Upload sans `secure_filename`** : path traversal via le nom de fichier, aucune liste blanche d'extensions | [app.py:250](app.py#L250), [app.py:301](app.py#L301) | `werkzeug.utils.secure_filename`, extensions autorisées, nom généré, stockage hors de `static/` |
-| Moyenne | **Inscription ouverte avec le rôle `member` par défaut**, alors que ce rôle a le CRUD complet sur toutes les données | [auth.py:85-112](auth.py#L85-L112) | Inscription sur invitation ou validation par un admin, rôles plus fins |
-| Moyenne | **CSRF désactivé** sur les imports CSV | [app.py:367](app.py#L367), [541](app.py#L541), [783](app.py#L783) | Retirer `meta={'csrf': False}` et inclure le token dans les formulaires |
-| Moyenne | **`OAUTHLIB_INSECURE_TRANSPORT` forcé** : OAuth accepté en HTTP clair | [app.py:28](app.py#L28), [auth.py:13](auth.py#L13) | À n'activer qu'en développement local |
-| Faible | Mot de passe des comptes Google généré avec `random`, qui n'est pas cryptographique | [auth.py:36](auth.py#L36) | `secrets.token_urlsafe()` |
-| Faible | Comptes de démonstration (admin compris) partageant le même hash de mot de passe | [init_bdd.sql:53-57](init_bdd.sql#L53-L57) | Créer l'admin au premier lancement avec un mot de passe aléatoire affiché une fois |
-| Faible | Route générique `/<page_name>` qui rend n'importe quel template, `print` de debug dans le décorateur de rôle, `KeyError` (500) si un rôle est inconnu | [app.py:844-850](app.py#L844-L850), [decorateurs.py:14](decorateurs.py#L14) | Routes explicites, logging, gestion des rôles inconnus |
+| Critique | **Interface Flask-Admin sans contrôle d'accès** : dans la version rendue, `/admin/user/` et `/admin/role/` étaient accessibles sans être connecté, ce qui permettait de modifier les rôles et de devenir admin | [models.py:245-260](models.py#L245-L260), [app.py:70](app.py#L70) | ✅ **Corrigé** : vues réservées aux admins connectés (`ReserveAuxAdmins`) |
+| Critique | **Mode debug exposé sur le réseau** (`debug=True`, `host='0.0.0.0'`) : la console Werkzeug permettait l'exécution de code à distance | [app.py:1524](app.py#L1524) | ✅ **Corrigé** : debug piloté par `FLASK_DEBUG`, écoute sur `127.0.0.1`, granian en production |
+| Élevée | **`SECRET_KEY` codée en dur et triviale** : les cookies de session peuvent être forgés | [app.py:42](app.py#L42) | Ouvert : clé aléatoire lue dans l'environnement, refus de démarrer sans elle |
+| Élevée | **Upload sans `secure_filename`** : path traversal via le nom de fichier, aucune liste blanche d'extensions | [app.py:786](app.py#L786), [app.py:838](app.py#L838) | Ouvert : `werkzeug.utils.secure_filename`, extensions autorisées, nom généré, stockage hors de `static/` |
+| Moyenne | **Inscription ouverte avec le rôle `member` par défaut**, alors que ce rôle a le CRUD complet sur toutes les données | [auth.py:84-112](auth.py#L84-L112) | Ouvert : inscription sur invitation ou validation par un admin, rôles plus fins |
+| Moyenne | **CSRF désactivé** sur les imports CSV | [app.py:915](app.py#L915), [1123](app.py#L1123), [1449](app.py#L1449) | Ouvert : retirer `meta={"csrf": False}` et inclure le token dans les formulaires |
+| Moyenne | **`OAUTHLIB_INSECURE_TRANSPORT` forcé** : OAuth accepté en HTTP clair | [app.py:48](app.py#L48), [auth.py:13](auth.py#L13) | Ouvert : à n'activer qu'en développement local |
+| Faible | Mot de passe des comptes Google généré avec `random`, qui n'est pas cryptographique | [auth.py:36](auth.py#L36) | Ouvert : `secrets.token_urlsafe()` |
+| Faible | Comptes de démonstration (admin compris) partageant le même hash de mot de passe | [init_bdd.sql:53-57](init_bdd.sql#L53-L57) | Ouvert : créer l'admin au premier lancement avec un mot de passe aléatoire affiché une fois |
+| Faible | Route générique `/<page_name>` qui rend n'importe quel template, `KeyError` (500) si un rôle est inconnu | [app.py:1512-1518](app.py#L1512-L1518), [decorateurs.py:14-15](decorateurs.py#L14-L15) | Ouvert : routes explicites, gestion des rôles inconnus (le `print` de debug du décorateur est déjà retiré) |
 
 Autres pistes d'amélioration relevées dans le [post-mortem](docs/PostMortem-2-1.pdf) : tests écrits plus tôt (TDD), branche `main` protégée et pull requests, notifications par e-mail, passage à PostgreSQL si la charge augmente.

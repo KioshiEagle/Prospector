@@ -2,7 +2,7 @@
 
 Ce journal retrace l'apprentissage de la montée en charge sur ce projet : ce qui a été essayé, mesuré et compris, impasses comprises. La première partie est chronologique, la seconde résume la méthode.
 
-Les notes brutes, au fil de l'eau, sont dans `notes.md`. Les chiffres détaillés de la branche sont dans `BILAN_BRANCHE_PERF.md`.
+Les chiffres détaillés de la branche sont dans `BILAN_BRANCHE_PERF.md`.
 
 ---
 
